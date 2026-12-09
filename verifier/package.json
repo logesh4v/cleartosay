@@ -1,0 +1,18 @@
+{
+  "name": "cleartosay-verifier",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ClearToSay deterministic CLEAR/HOLD fact-check core. Local only, no AWS, no network. Nova extraction stubbed behind the Extractor interface.",
+  "license": "Apache-2.0",
+  "author": "S Logesh",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.ts'",
+    "test:named": "node --test test/named.test.ts",
+    "test:adversarial": "node --test test/adversarial.test.ts",
+    "test:clear": "node --test test/clear.test.ts"
+  }
+}

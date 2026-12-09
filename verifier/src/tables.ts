@@ -1,0 +1,192 @@
+// Closed tables for the verifier. Every addition needs a mutation case
+// (VERIFIER-RULES.md). Nothing here is produced by a model at runtime.
+
+import type { Comparator, Modality } from "./types.ts";
+
+// Relation ids and their verb/noun synonyms. argOrder "forward" = subject
+// before verb; "converse" synonyms flip subject/object. adjunct: JOINT folds a
+// date/place adjunct into the same fact; SPLIT makes each adjunct its own fact.
+export interface RelationDef {
+  id: string;
+  synonyms: string[];
+  converseSynonyms?: string[];
+  scheduled?: boolean; // PRESENT and FUTURE fold to one NONPAST class
+  defaultComparator?: Comparator;
+  defaultUnit?: string;
+}
+
+export const RELATIONS: RelationDef[] = [
+  {
+    id: "CAPACITY",
+    synonyms: ["has", "have", "holds", "hold", "seats", "seat", "accommodates", "hosts", "host", "capacity of"],
+    defaultUnit: "seat",
+  },
+  { id: "REPLACES", synonyms: ["replaced", "replaces", "replace"], converseSynonyms: ["took over from", "takes over from"] },
+  { id: "HIRES", synonyms: ["hired", "hires", "hire"] },
+  { id: "GIVES", synonyms: ["gave", "gives", "give", "handed", "hands", "hand"], converseSynonyms: ["received from"] },
+  { id: "REG_DEADLINE", synonyms: ["closes", "close", "register by", "last date to register"], scheduled: true, defaultComparator: "LE" },
+  { id: "STARTS", synonyms: ["starts", "start", "begins", "begin", "opens", "open"], scheduled: true },
+  { id: "ENDS", synonyms: ["ends", "end", "finishes", "finish"], scheduled: true },
+  { id: "ON_DATE", synonyms: ["is on", "on", "held on", "be held on", "will be held on", "takes place on", "will be on", "was on"], scheduled: true },
+  { id: "LOCATED_AT", synonyms: ["at", "in", "held in", "held at", "be held in", "be held at", "will be held in", "will be held at", "takes place in", "takes place at", "will be in", "was in"], scheduled: true },
+  { id: "PRICE", synonyms: ["costs", "cost", "priced at"], scheduled: true, defaultUnit: "INR" },
+  { id: "TOPIC", synonyms: ["covers", "cover", "on topic"] },
+  { id: "STATUS", synonyms: ["is", "are", "be"] },
+  { id: "LINK", synonyms: ["register at", "sign up at", "link"] },
+  { id: "CONTACT", synonyms: ["contact", "call", "email"] },
+  { id: "HAS", synonyms: ["has access", "has", "have"] },
+];
+
+// Unit words -> unit id. NONE equals only NONE.
+export const UNITS: Record<string, string> = {
+  seat: "seat",
+  seats: "seat",
+  person: "person",
+  people: "person",
+  ticket: "ticket",
+  tickets: "ticket",
+  inr: "INR",
+  rs: "INR",
+  rupee: "INR",
+  rupees: "INR",
+  usd: "USD",
+  dollar: "USD",
+  dollars: "USD",
+  percent: "percent",
+  "%": "percent",
+  minute: "minute",
+  minutes: "minute",
+  volunteer: "volunteer",
+  volunteers: "volunteer",
+  exit: "exit",
+  exits: "exit",
+};
+
+// Comparator cue phrases. Longest phrase wins. EQ is the default (no cue).
+export const COMPARATOR_CUES: { phrase: string; cmp: Comparator }[] = [
+  { phrase: "at least", cmp: "GE" },
+  { phrase: "or more", cmp: "GE" },
+  { phrase: "or fewer", cmp: "LE" },
+  { phrase: "more than", cmp: "GT" },
+  { phrase: "fewer than", cmp: "LT" },
+  { phrase: "less than", cmp: "LT" },
+  { phrase: "up to", cmp: "LE" },
+  { phrase: "at most", cmp: "LE" },
+  { phrase: "nearly", cmp: "NEAR_BELOW" },
+  { phrase: "almost", cmp: "NEAR_BELOW" },
+  { phrase: "about", cmp: "APPROX" },
+  { phrase: "around", cmp: "APPROX" },
+  { phrase: "approximately", cmp: "APPROX" },
+  { phrase: "roughly", cmp: "APPROX" },
+  { phrase: "over", cmp: "GT" },
+  { phrase: "above", cmp: "GT" },
+  { phrase: "under", cmp: "LT" },
+  { phrase: "below", cmp: "LT" },
+  { phrase: "minimum", cmp: "GE" },
+  { phrase: "maximum", cmp: "LE" },
+];
+
+// Date comparator cues (for dates/times). "by"/"until"/"till"/"before" => LE,
+// "from"/"since"/"after" => GT/GE. These are NOT subordinators (reconciliation).
+export const DATE_COMPARATOR_CUES: { phrase: string; cmp: Comparator }[] = [
+  { phrase: "on or before", cmp: "LE" },
+  { phrase: "on or after", cmp: "GE" },
+  { phrase: "before", cmp: "LT" },
+  { phrase: "after", cmp: "GT" },
+  { phrase: "until", cmp: "LE" },
+  { phrase: "till", cmp: "LE" },
+  { phrase: "by", cmp: "LE" },
+  { phrase: "from", cmp: "GE" },
+  { phrase: "since", cmp: "GE" },
+];
+
+export const NEGATION_CUES = [
+  "not",
+  "n't",
+  "no",
+  "never",
+  "none",
+  "neither",
+  "nor",
+  "without",
+  "cannot",
+  "no longer",
+];
+
+// Modal / modality cue word -> modality id.
+export const MODALITY_CUES: Record<string, Modality> = {
+  may: "MAY",
+  might: "MIGHT",
+  could: "COULD",
+  should: "SHOULD",
+  would: "WOULD",
+  must: "MUST",
+  can: "CAN", // MAY-class: "can be free" never backs "is free"
+  "plans to": "PLANNED",
+  planned: "PLANNED",
+  expected: "EXPECTED",
+  "set to": "PLANNED",
+  "scheduled to": "PLANNED",
+  "aims to": "PLANNED",
+  tentatively: "TENTATIVE",
+  reportedly: "ALLEGED",
+  allegedly: "ALLEGED",
+};
+
+// Tense auxiliaries. These are NEVER function words (Sol V3 B1, Opus V3 M2).
+export const PAST_AUX = ["was", "were", "had"];
+export const FUTURE_AUX = ["will", "shall", "is going to", "going to"];
+
+// Scope / authority quantifier tags. target-bearing tags can bind >1 role.
+export const AUTHORITY_CUES: { phrase: string; tag: string; defaultTarget?: string }[] = [
+  { phrase: "only", tag: "ONLY" },
+  { phrase: "first", tag: "FIRST", defaultTarget: "subject" },
+  { phrase: "largest", tag: "LARGEST", defaultTarget: "subject" },
+  { phrase: "official", tag: "OFFICIAL", defaultTarget: "self" },
+  { phrase: "officially", tag: "OFFICIAL", defaultTarget: "self" },
+  { phrase: "free", tag: "FREE", defaultTarget: "self" },
+  { phrase: "sold out", tag: "SOLD_OUT", defaultTarget: "self" },
+  { phrase: "full", tag: "FULL", defaultTarget: "self" },
+  { phrase: "open", tag: "OPEN", defaultTarget: "self" },
+  { phrase: "cancelled", tag: "CANCELLED", defaultTarget: "self" },
+  { phrase: "confirmed", tag: "CONFIRMED", defaultTarget: "self" },
+];
+
+// Report / denial verbs and evaluative predicates: a sentence where one governs
+// another clause is too_complex (draft) / unreduced (source).
+export const REPORT_VERBS = ["say", "says", "said", "report", "reports", "reported", "deny", "denied", "denies", "claim", "claims", "claimed", "rumour", "rumoured", "alleged", "alleges"];
+export const EVALUATIVE_PREDICATES = ["true", "false", "correct", "wrong", "likely", "unlikely"];
+
+// Subordinators that make a sentence too_complex. "as" (role marker), "until"/
+// "till" (date comparator), "while"/"whereas" (coordinate cut) are deliberately
+// EXCLUDED here - see VERIFIER-RULES.md reconciliation.
+export const SUBORDINATORS = ["if", "unless", "because", "although", "though", "which", "who", "that", "when", "provided", "whenever"];
+
+// Pronoun subjects => HOLD pronoun subject (except implicit THIS_EVENT).
+export const PRONOUN_SUBJECTS = ["it", "they", "this", "these", "those", "he", "she"];
+
+// Framing vocabulary (closed). A clause made only of these is not a fact.
+export const FRAMING_WORDS = new Set([
+  "join", "us", "see", "you", "there", "welcome", "thanks", "thank", "please",
+  "come", "register", "hope", "excited", "we", "are", "to", "for", "with", "and",
+  "our", "your", "let", "all", "everyone", "looking", "forward", "cannot", "wait",
+  "do", "not", "miss", "out", "don't", "bring", "a", "friend", "the", "event",
+  "now", "soon", "hi", "hello", "everybody", "folks", "happy", "glad", "super",
+  "grab", "spot", "mark", "calendars", "calendar", "save", "date", "rsvp",
+]);
+
+// Closed function-word list. Tense auxiliaries and modals are NOT here.
+export const FUNCTION_WORDS = new Set([
+  "the", "a", "an", "is", "are", "be", "been", "being", "at", "in", "on", "by",
+  "to", "of", "for", "with", "and", "or", "but", "as", "that", "this", "it",
+  "our", "us", "we", "you", "your", "there", "here", "its", "their",
+  "does", "do", // do-support auxiliaries (not tense-bearing)
+]);
+
+// A tiny 20k-word dictionary is a known shortcut. For the offline core we treat
+// a lowercase alphabetic word as "known" and rely on the leftover-word rule to
+// catch anything a slot does not consume. shortcut: no bundled dictionary,
+// upgrade when the live corpus needs real OOV / name detection.
+export function isDictionaryWord(w: string): boolean {
+  return /^[a-z][a-z-]*$/.test(w);
+}

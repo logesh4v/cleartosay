@@ -1,0 +1,112 @@
+// ClearToSay verifier core - typed fact model and public result types.
+// Deterministic CLEAR/HOLD core. No AWS, no network. See VERIFIER-RULES.md.
+
+export type Frame =
+  | "F1" // SUBJ verb VALUE [UNIT]
+  | "F2" // SUBJ , VALUE UNIT
+  | "F3" // SUBJ ( VALUE UNIT )
+  | "F4" // SUBJ verb DATE/TIME
+  | "F5" // SUBJ at/in PLACE
+  | "F6" // SUBJ verb OBJ [as ROLE]
+  | "F7" // OBJ is/was PARTICIPLE by SUBJ (agent passive)
+  | "F8" // SUBJ verb RECIPIENT THEME
+  | "F9" // SUBJ is STATUS / STATUS SUBJ
+  | "F10" // enumeration
+  | "F11" // link / contact
+  | "F12"; // fragment, implied THIS_EVENT subject
+
+export type Comparator =
+  | "EQ"
+  | "GT"
+  | "GE"
+  | "LT"
+  | "LE"
+  | "APPROX"
+  | "NEAR_BELOW"
+  | "RANGE";
+
+export type Tense = "PAST" | "PRESENT" | "FUTURE";
+
+export type Modality =
+  | "REALIS"
+  | "MAY"
+  | "MIGHT"
+  | "COULD"
+  | "SHOULD"
+  | "WOULD"
+  | "MUST"
+  | "CAN"
+  | "PLANNED"
+  | "EXPECTED"
+  | "TENTATIVE"
+  | "ALLEGED";
+
+export interface DatePart {
+  year?: number;
+  month?: number; // 1-12
+  day?: number;
+  hour?: number; // 0-23
+  minute?: number;
+  weekday?: number; // 0=Sun .. 6=Sat, a stated weekday
+}
+
+export interface AuthorityTag {
+  tag: string; // ONLY, FREE, OFFICIAL, SOLD_OUT, OPEN, FULL, CANCELLED, CONFIRMED ...
+  target: string; // subject | number | object | recipient | context | self
+}
+
+// One canonical versioned slot schema, shared by draft claims, source facts,
+// receipts and verify-receipt (spec section 9, Sol V4 M8).
+export interface Slots {
+  subject: string; // normalized, event-scoped key
+  relation: string; // relation id
+  object?: string | null;
+  recipient?: string | null;
+  number?: number | null;
+  numberHigh?: number | null; // RANGE high end
+  unit?: string | null; // unit id, or "NONE"
+  comparator?: Comparator;
+  negation?: boolean;
+  date?: DatePart | null;
+  authority?: AuthorityTag[]; // a set
+  context?: string[]; // a set of normalized place/condition phrases
+  tense?: Tense;
+  modality?: Modality;
+  eventId?: string; // event scope, or ORG_WIDE
+}
+
+export interface SourceFact {
+  sourceId: string;
+  sentenceId: string;
+  clauseSpan: string;
+  eventId: string; // event scope or ORG_WIDE
+  approvedAt: string; // ISO date; newer wins
+  retired?: boolean;
+  unreduced?: boolean; // supports nothing (too_complex / tainted / ambiguous)
+  slots: Slots;
+}
+
+export type Verdict = "CLEAR" | "HOLD";
+
+export interface ClaimResult {
+  clauseId: string;
+  text: string;
+  kind: "framing" | "fact";
+  ok: boolean;
+  frame?: Frame;
+  slots?: Slots;
+  verdict: Verdict;
+  reason?: string; // HOLD reason code
+  differingSlots?: string[];
+  nearestFactId?: string;
+}
+
+export interface VerifyResult {
+  verdict: Verdict;
+  reason?: string; // first blocking reason (the card headline)
+  differingSlots?: string[];
+  nearestFactId?: string;
+  claims: ClaimResult[];
+  versionId: string; // 64-hex random per decision (section 5.7)
+  draftHash: string; // SHA-256 of the draft text, a non-key field
+}
