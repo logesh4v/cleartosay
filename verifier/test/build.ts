@@ -125,6 +125,8 @@ export function defaultPolicy(extra?: Partial<Policy>): Policy {
   return {
     aliases: { ...BASE_ALIASES, ...(extra?.aliases ?? {}) },
     orgWide: ["acme cloud", ...(extra?.orgWide ?? [])],
+    // no default hashtag list: a test that wants one must pass it explicitly
+    ...(extra?.hashtags ? { hashtags: extra.hashtags } : {}),
   };
 }
 

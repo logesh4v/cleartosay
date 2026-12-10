@@ -8,10 +8,12 @@ import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";
 import type { Extraction, Roles } from "../src/extractor.ts";
 import type { Frame } from "../src/types.ts";
-import { hashtagNeutral, rawUnsafe } from "../src/pipeline.ts";
+import { approvedHashtags, rawUnsafe } from "../src/pipeline.ts";
 
 const E = "E_INV6";
 const POLICY = defaultPolicy({ aliases: { attendees: ["attendees"], guests: ["guests"] } });
+// REDTEAM7: hashtags need an exact admin allowlist; this one approves two.
+const TAGGED = defaultPolicy({ aliases: { attendees: ["attendees"], guests: ["guests"] }, hashtags: { [E]: ["CommunityDay", "Update"] } });
 const one = (text: string, frame: Frame, roles: Roles): Extraction => ex(cl(text.replace(/\.$/, ""), frame, roles));
 const src = (id: string, text: string, x: Extraction, extra: Partial<SrcSpec> = {}): SrcSpec =>
   ({ sourceId: id, eventId: E, approvedAt: "2027-06-01T00:00:00Z", text, ex: x, ...extra });
@@ -39,7 +41,8 @@ const CASES: Case[] = [
   kase("hashtag #Cancelled", "HOLD", "The workshop includes snacks. #Cancelled", SN(), [OLD]),
   kase("hashtag with digits", "HOLD", "The workshop includes snacks. #June2027", SN(), [OLD]),
   kase("hashtag #FreeSnacks", "HOLD", "#FreeSnacks\nThe workshop includes snacks.", SN(), [OLD]),
-  kase("neutral hashtag", "CLEAR", "The workshop includes snacks. #CommunityDay", SN(), [OLD]),
+  kase("hashtag with no allowlist", "HOLD", "The workshop includes snacks. #CommunityDay", SN(), [OLD]),
+  { ...kase("allowlisted hashtag", "CLEAR", "The workshop includes snacks. #CommunityDay", SN(), [OLD]), policy: TAGGED },
   // invariant 2: inner gaps are strict
   halls("Hall A holds 80 seats \u2705 Hall B holds 120 seats."),
   halls("Hall A holds 80 seats & Hall B holds 120 seats."),
@@ -69,7 +72,7 @@ const CASES: Case[] = [
   kase("valid supersession retires the old fact", "HOLD", "The workshop includes snacks.", SN(), [OLD, src("new", "The workshop includes lunch.", LU(), { approvedAt: "2027-06-02T00:00:00Z", supersedes: ["old"] })]),
   kase("valid supersession backs the new fact", "CLEAR", "The workshop includes lunch.", LU(), [OLD, src("new", "The workshop includes lunch.", LU(), { approvedAt: "2027-06-02T00:00:00Z", supersedes: ["old"] })]),
   // a source hashtag never marks a correction: unmarked disagreement stays a conflict
-  kase("source #Update is not a correction", "HOLD", "The workshop includes lunch.", LU(), [OLD, src("new", "#Update\nThe workshop includes lunch.", LU(), { approvedAt: "2027-06-02T00:00:00Z" })]),
+  { ...kase("source #Update is not a correction", "HOLD", "The workshop includes lunch.", LU(), [OLD, src("new", "#Update\nThe workshop includes lunch.", LU(), { approvedAt: "2027-06-02T00:00:00Z" })]), policy: TAGGED },
   kase("source Update: heading is a correction", "CLEAR", "The workshop includes lunch.", LU(), [OLD, src("new", "Update: The workshop includes lunch.", LU(), { approvedAt: "2027-06-02T00:00:00Z" })]),
 ];
 
@@ -78,9 +81,12 @@ for (const c of CASES) test(`inv6 ${c.id} expects ${c.expect}`, () => {
   assert.equal(r.verdict, c.expect, `${c.id}: got ${r.verdict} (${r.reason})`);
 });
 
-test("inv6 hashtag lexicon", () => {
-  for (const h of ["ClearToSay", "Update", "Agenda", "AWSCommunity"]) assert.ok(hashtagNeutral(h), h);
-  for (const h of ["SoldOut", "nolunch", "NotFree", "Cancelled", "FreeEntry", "Postponed", "OnlyMembers", "ToBeConfirmed", "June", "Live_2027"]) assert.ok(!hashtagNeutral(h), h);
+test("inv6 hashtag allowlist is exact and per event (REDTEAM7 replaces the lexicon)", () => {
+  const tags = approvedHashtags(TAGGED, E);
+  assert.ok(tags.has("CommunityDay") && tags.has("Update"));
+  assert.ok(!tags.has("communityday") && !tags.has("ClearToSay"));
+  assert.equal(approvedHashtags(TAGGED, "OTHER").size, 0);
+  assert.equal(approvedHashtags(POLICY, E).size, 0);
 });
 
 test("inv6 raw safety allows FE0F only after allowlisted emoji", () => {
