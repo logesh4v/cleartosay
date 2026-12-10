@@ -228,8 +228,12 @@ function normalizeAuthority(text: string, list: NamedSpan[]): { tags: AuthorityT
 // comparison (A10-A13). shortcut: Latin-only, widen with a confusables table
 // when non-Latin posts are in scope.
 // ---------------------------------------------------------------------------
-const UNSAFE_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{M}\p{Zl}\p{Zp}]/u;
+// REDTEAM6 invariant 4: ill-formed UTF-16 (a lone high or low surrogate) is
+// rejected first, by the platform check and by \p{Cs}, before NFC or any URL
+// normalisation sees it (RT6-C08, C09).
+const UNSAFE_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{M}\p{Zl}\p{Zp}]/u;
 export function textUnsafe(t: string): boolean {
+  if (!t.isWellFormed()) return true;
   if (t.normalize("NFC") !== t) return true;
   if (UNSAFE_CHAR.test(t)) return true;
   for (const ch of t) {
@@ -244,43 +248,176 @@ export function textUnsafe(t: string): boolean {
 // whole RAW draft/source before any extraction is trusted, so a model cannot
 // launder an invisible joiner by returning a clean clause (RT5-A12, A13).
 // Line breaks and tabs are the only control characters a post may carry.
+// REDTEAM6 invariant 6: the one other mark a post may carry is the emoji
+// variation selector U+FE0F directly after an allowlisted decoration emoji
+// ("🎟️"). Anywhere else (after a letter, RT6-C07) it stays unsafe, and inside
+// a clause textUnsafe still rejects it.
 export function rawUnsafe(raw: string): boolean {
-  return textUnsafe(raw.replace(/\r\n|[\n\r\t]/g, " "));
+  let t = "";
+  let prev = "";
+  for (const ch of raw.replace(/\r\n|[\n\r\t]/g, " ")) {
+    if (ch === "\ufe0f" && DECOR_EMOJI.has(prev)) { prev = ch; continue; }
+    t += ch;
+    prev = ch;
+  }
+  return textUnsafe(t);
+}
+
+// ---------------------------------------------------------------------------
+// REDTEAM6 invariants 1, 2 and 6: the deterministic gap lexer.
+//
+// Gaps (raw text between bound clauses) are lexed by POSITION:
+// - an EDGE gap (draft/source start or end, or any gap holding a sentence
+//   terminator . ! ? or a line break) may hold whitespace, terminators, the
+//   closed EDGE_PUNCT wrappers/bullets, and - as decoration - allowlisted
+//   emoji (optionally + U+FE0F), line-start bullets ("1.", "+", "- [x]",
+//   "---") and a claim-free hashtag (never in a lifecycle scan);
+// - an INNER gap (between two clauses of one sentence) may hold only
+//   whitespace, , ; : - en/em dash and at most one connector word. Any other
+//   character ("/", "//", "\", "|", "&", brackets, emoji, hashtags) fails the
+//   whole extraction, so an alternative never becomes two independent facts
+//   (RT6-B11-B13).
+// A question mark anywhere in a gap marks its sentence interrogative and every
+// clause of that sentence HOLDs (RT6-B07-B10). A quotation mark anywhere in the
+// raw text (outside a letter'letter apostrophe) marks every clause quoted and
+// HOLDs (RT6-B01-B04): classification runs on the whole raw text, before any
+// punctuation is set aside. Decoration never sits inside a clause, so it can
+// never satisfy, alter or erase a fact.
+// ---------------------------------------------------------------------------
+export const DECOR_EMOJI = new Set([
+  "\u2705", "\u2611", "\u2714", "\u{1F4CD}", "\u{1F4C5}", "\u{1F4C6}", "\u{1F5D3}",
+  "\u{1F39F}", "\u{1F3AB}", "\u{1F449}", "\u{1F447}", "\u27A1", "\u{1F4E2}", "\u{1F4E3}",
+  "\u{1F389}", "\u{1F38A}", "\u2728", "\u{1F680}", "\u{1F4A1}", "\u{1F4CC}", "\u23F0",
+  "\u{1F3A4}", "\u2B50", "\u{1F31F}", "\u{1F4BB}", "\u{1F44B}", "\u{1F64C}", "\u{1F44F}",
+  "\u{1F91D}", "\u{1F4DD}", "\u{1F517}", "\u{1F4DA}",
+]);
+// Claim words a hashtag may not carry, from the core's own tables plus a closed
+// lifecycle/status list. Matched against each camelCase/underscore part, and,
+// for words of 4+ letters, anywhere in the lower-cased body ("#nolunchtoday").
+// shortcut: closed denylist, upgrade to a per-event approved hashtag list when
+// real post corpora exist.
+const HASHTAG_DENY = new Set<string>([
+  ...NEGATION_CUES.filter((w) => /^[a-z]+$/.test(w)),
+  ...Object.keys(STATUS_VOCAB).flatMap((w) => w.split(" ")),
+  ...Object.keys(MODALITY_CUES).map((w) => w.replace(/ /g, "")),
+  ...HEDGE_LABELS.map((w) => w.replace(/ /g, "")),
+  // whole comparator phrases, spaces removed ("upto", "atleast", "under")
+  // (2-letter "to"/"by" need a number or date beside them, which a hashtag
+  // cannot carry: digits, number words, months and weekdays are denied)
+  ...[...COMPARATOR_CUES, ...DATE_COMPARATOR_CUES].map((c) => c.phrase.replace(/ /g, "")).filter((w) => w.length > 2),
+  ...Object.keys(UNITS),
+  "each", "every", "all", "some", "most", "any", "both",
+  "no", "not", "never", "none", "without", "except", "only", "cancel", "cancelled", "canceled",
+  "cancellation", "postpone", "postponed", "reschedule", "rescheduled", "moved", "move",
+  "relocated", "delay", "delayed", "sold", "soldout", "full", "free", "open", "closed", "close",
+  "limited", "last", "final", "waitlist", "new", "now", "today", "tomorrow", "tonight",
+  "extended", "change", "changed", "revised", "correction", "corrected", "off", "paid",
+  "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+  "twelve", "twenty", "thirty", "hundred", "thousand", "half", "dozen",
+  "january", "february", "march", "april", "may", "june", "july", "august", "september",
+  "october", "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep",
+  "sept", "oct", "nov", "dec", "monday", "tuesday", "wednesday", "thursday", "friday",
+  "saturday", "sunday",
+].map((w) => w.toLowerCase()).filter((w) => w.length > 1));
+export function hashtagNeutral(body: string): boolean {
+  if (!/^[A-Za-z]+$/.test(body)) return false; // digits/underscores/non-ASCII never
+  const low = body.toLowerCase();
+  const parts = body.split(/(?<=[a-z])(?=[A-Z])/).map((p) => p.toLowerCase());
+  // a part opening with a negation prefix ("#nolunch", "#NotFree") is never
+  // neutral; fail-closed, so "#Notebook" also HOLDs
+  if (parts.some((p) => /^(no|non|not)[a-z]/.test(p))) return false;
+  for (const w of HASHTAG_DENY) {
+    if (parts.includes(w)) return false;
+    if (w.length >= 4 && low.includes(w)) return false;
+  }
+  return true;
+}
+const QUESTION_CH = /[?\u00bf\u203d\u2047-\u2049\u2e2e\uff1f]/u;
+const QUOTE_CH = /["`\u00ab\u00bb\u2018-\u201f\u2039\u203a\u2e42\u300c-\u300f\u301d-\u301f\uff02\uff07]/u;
+// Raw-text quotation: any quote mark, or a straight/curly single quote that is
+// not an apostrophe between two letters ("Asha's"). Fail-closed: a possessive
+// plural ("attendees' badges") also counts as quoted.
+export function rawQuoted(raw: string): boolean {
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch !== "'" && !QUOTE_CH.test(ch)) continue;
+    if ((ch === "'" || ch === "\u2019") && /\p{L}/u.test(raw[i - 1] ?? "") && /\p{L}/u.test(raw[i + 1] ?? "")) continue;
+    return true;
+  }
+  return false;
+}
+const EDGE_PUNCT = new Set([".", "!", ",", ":", ";", "(", ")", "[", "]", "_", "*", "-", "\u2013", "\u2014", "\u2022", "\u00b7"]);
+const INNER_PUNCT = new Set([",", ";", ":", "-", "\u2013", "\u2014"]);
+const LINE_BULLETS = [
+  /\d{1,2}[.)](?=[ \t])/y, // "1. " / "2) "
+  /[-*+\u2022\u2013\u2014](?:[ \t]+\[[xX]\])?(?=[ \t])/y, // "- ", "+ ", "- [x] "
+  /\[[xX]\](?=[ \t])/y, // "[x] "
+  /(?:-{3,}|\*{3,}|_{3,})(?=[ \t]*(?:\r|\n))/y, // "---" rule line
+];
+const GAP_WORD_Y = /[\p{L}\p{N}]+(?:['\u2019-][\p{L}\p{N}]+)*/uy;
+const HASHTAG_Y = /#([A-Za-z0-9_]+)(?![\p{L}\p{N}_])/uy;
+interface GapLex { ok: boolean; words: number[]; terminators: number[]; questions: number[]; }
+// Lex raw[from, to). Positions returned are relative to `from`.
+function lexGap(raw: string, from: number, to: number, edge: boolean): GapLex {
+  const r: GapLex = { ok: true, words: [], terminators: [], questions: [] };
+  const bad = (): GapLex => ({ ...r, ok: false });
+  const lineStart = (i: number) => {
+    let j = i - 1;
+    while (j >= 0 && (raw[j] === " " || raw[j] === "\t")) j--;
+    return j < 0 || raw[j] === "\n" || raw[j] === "\r";
+  };
+  const sticky = (re: RegExp, i: number) => { re.lastIndex = i; const m = re.exec(raw); return m && i + m[0].length <= to ? m : null; };
+  let i = from;
+  while (i < to) {
+    const ch = raw[i];
+    if (/\s/.test(ch)) { if (ch === "\n" || ch === "\r") r.terminators.push(i - from); i++; continue; }
+    if (edge && lineStart(i)) {
+      const m = LINE_BULLETS.map((re) => sticky(re, i)).find((x) => x);
+      if (m) { i += m[0].length; continue; }
+    }
+    const cp = String.fromCodePoint(raw.codePointAt(i)!);
+    if (edge && DECOR_EMOJI.has(cp)) { i += cp.length; if (raw[i] === "\ufe0f" && i < to) i++; continue; }
+    if (ch === "#") {
+      const m = sticky(HASHTAG_Y, i);
+      // a source hashtag is also decoration; verify.ts strips it before any
+      // lexical lifecycle scan so it can never mark a correction
+      if (!edge || !m || !hashtagNeutral(m[1])) return bad();
+      i += m[0].length;
+      continue;
+    }
+    const w = sticky(GAP_WORD_Y, i);
+    if (w) { r.words.push(i - from); i += w[0].length; continue; }
+    if (QUESTION_CH.test(ch)) { r.questions.push(i - from); r.terminators.push(i - from); i++; continue; }
+    if (ch === "'" || QUOTE_CH.test(ch)) { i++; continue; } // raw-level rawQuoted() HOLDs these
+    if (edge ? EDGE_PUNCT.has(ch) : INNER_PUNCT.has(ch)) { if (ch === "." || ch === "!") r.terminators.push(i - from); i++; continue; }
+    return bad();
+  }
+  return r;
 }
 
 // ---------------------------------------------------------------------------
 // REDTEAM5 invariant 1: raw-text provenance and tiling. Every clause carries
 // start/end offsets into the RAW text. Code slices the raw text, requires
 // exact equality with the clause text and strictly increasing, non-overlapping
-// clauses. The gaps between clauses may hold only whitespace and punctuation
-// (\p{P}), plus, inside a sentence, at most one coordinator word; at a
+// clauses. Gaps between clauses are checked by the position-specific gap lexer
+// above (REDTEAM6): inside a sentence at most one coordinator word; at a
 // sentence start of a SOURCE, one "Heading:" (reported to the caller). Any
 // other uncovered word, symbol or emoji fails the whole extraction. Sentence
 // identity (a terminator . ! ? or a line break in a gap) and every connector
 // are derived here from raw text; the extractor's sentenceId/connector are
-// overwritten and never read.
+// overwritten and never read. The raw quotation and per-sentence question
+// classification is written to rawHold on every clause, overwriting anything
+// the extractor sent.
 // ---------------------------------------------------------------------------
 const CONNECTOR_WORDS = new Set(["and", "but", "or", "while", "whereas"]);
 export interface Provenance {
   ok: boolean;
   reason?: string;
-  clauses: ExtractedClause[]; // offsets verified, sentenceId/connector code-derived
+  clauses: ExtractedClause[]; // offsets verified, sentenceId/connector/rawHold code-derived
   headings: string[]; // lower-cased "Heading:" labels found at source sentence starts
 }
-const GAP_WORD = /[\p{L}\p{N}]+(?:['\u2019-][\p{L}\p{N}]+)*/gu;
-function gapParts(gap: string): { words: string[]; badChar: boolean; terminators: number[] } {
-  const words: string[] = [];
-  const terminators: number[] = [];
-  let badChar = false;
-  const stripped = gap.replace(GAP_WORD, (w) => { words.push(w); return " ".repeat(w.length); });
-  for (let i = 0; i < stripped.length; i++) {
-    const ch = stripped[i];
-    if (/\s/.test(ch)) { if (ch === "\n" || ch === "\r") terminators.push(i); continue; }
-    if (!/\p{P}/u.test(ch)) { badChar = true; continue; }
-    if (ch === "." || ch === "!" || ch === "?") terminators.push(i);
-  }
-  return { words, badChar, terminators };
-}
+const wordsIn = (gap: string, lex: GapLex, from: number, to: number) =>
+  lex.words.filter((p) => p >= from && p < to).map((p) => (gap.slice(p).match(/^[\p{L}\p{N}]+(?:['\u2019-][\p{L}\p{N}]+)*/u) ?? [""])[0]);
 // "Updated:", "Latest change:" at a sentence start; letters and spaces, <= 3 words.
 const HEADING = /^\s*([A-Za-z]+(?: [A-Za-z]+){0,2})\s*:\s*$/;
 export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "source"): Provenance {
@@ -292,6 +429,8 @@ export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "sou
   let sentence = 0;
   const headings: string[] = [];
   const out: ExtractedClause[] = [];
+  const outSentence: number[] = [];
+  const questionSentences = new Set<number>();
   for (let k = 0; k <= ex.clauses.length; k++) {
     const c = ex.clauses[k];
     let start = raw.length;
@@ -303,30 +442,36 @@ export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "sou
       start = s!;
     }
     const gap = raw.slice(prevEnd, start);
-    const g = gapParts(gap);
-    if (g.badChar) return fail("provenance");
     const first = k === 0;
     const last = !c;
+    let g = lexGap(raw, prevEnd, start, true);
+    const edge = first || last || g.terminators.length > 0;
+    if (!edge) g = lexGap(raw, prevEnd, start, false);
+    if (!g.ok) return fail("provenance");
     let connector: ExtractedClause["connector"] = null;
-    if (first || g.terminators.length > 0) {
+    if (edge) {
       // words before the last terminator belong to no clause
       const lastTerm = g.terminators.length ? g.terminators[g.terminators.length - 1] : -1;
-      const before = gap.slice(0, lastTerm + 1), after = gap.slice(lastTerm + 1);
-      if (gapParts(before).words.length > 0) return fail("provenance");
-      if (last) { if (gapParts(after).words.length > 0) return fail("provenance"); break; }
+      if (wordsIn(gap, g, 0, lastTerm + 1).length > 0) return fail("provenance");
+      const afterWords = wordsIn(gap, g, lastTerm + 1, gap.length);
+      // a question mark in the first or last gap marks that sentence; between
+      // two sentences it marks both (fail-closed: "snacks. ? The lab ...")
+      if (g.questions.length > 0) {
+        questionSentences.add(sentence);
+        if (!first && !last) questionSentences.add(sentence + 1);
+      }
+      if (last) { if (afterWords.length > 0) return fail("provenance"); break; }
       if (!first) sentence++;
-      if (gapParts(after).words.length > 0) {
-        const h = HEADING.exec(after);
+      if (afterWords.length > 0) {
+        const h = HEADING.exec(gap.slice(lastTerm + 1));
         if (!h || side !== "source") return fail("provenance");
         headings.push(h[1].toLowerCase());
       }
-    } else if (last) {
-      if (g.words.length > 0) return fail("provenance");
-      break;
     } else {
-      if (g.words.length > 1) return fail("provenance");
-      if (g.words.length === 1) {
-        const w = g.words[0].toLowerCase();
+      const words = wordsIn(gap, g, 0, gap.length);
+      if (words.length > 1) return fail("provenance");
+      if (words.length === 1) {
+        const w = words[0].toLowerCase();
         if (!CONNECTOR_WORDS.has(w)) return fail("provenance");
         connector = w as ExtractedClause["connector"];
       } else if (gap.includes(";")) connector = ";";
@@ -337,9 +482,16 @@ export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "sou
     const lead = (c!.text.trimStart().match(/^[A-Za-z]+/) ?? [""])[0].toLowerCase();
     if (connector === null && !first && CONNECTOR_WORDS.has(lead)) connector = lead as ExtractedClause["connector"];
     out.push({ ...c!, sentenceId: `raw-s${sentence}`, connector });
+    outSentence.push(sentence);
     prevEnd = c!.end!;
   }
-  return { ok: true, clauses: out, headings };
+  const quoted = rawQuoted(raw);
+  const clauses = out.map((c, i) => {
+    const rawHold = quoted ? "quotation" : questionSentences.has(outSentence[i]) ? "question" : undefined;
+    const { rawHold: _ignored, ...rest } = c;
+    return rawHold ? { ...rest, rawHold } : rest;
+  });
+  return { ok: true, clauses, headings };
 }
 
 // ---------------------------------------------------------------------------
@@ -566,9 +718,10 @@ function leftoverCheck(
   text: string,
   roles: Roles,
   covered: Array<[number, number]>,
+  roleSpans: Array<[number, number]>,
   consumedCuePhrases: string[],
   policy: Policy,
-): { ok: boolean; reason?: string; unknown?: boolean } {
+): { ok: boolean; reason?: string; unknown?: boolean; residue?: string[] } {
   const toks = tokensOf(text);
   const ranges: Array<[number, number]> = [...covered];
   const low = text.toLowerCase();
@@ -605,19 +758,40 @@ function leftoverCheck(
     }
   }
 
+  // REDTEAM6 invariant 3: no global event-vocabulary escape. An uncovered
+  // EVENT_VOCAB word ("guests", "meets", "still", "rescheduled") is never
+  // discarded. Its whole uncovered run (adjacent function/framing words
+  // included, so "for guests" != "with guests") is kept as a residue entry
+  // anchored at its position: the number of role spans that end before it.
+  // The residue is a compared slot, so it can only narrow a match: "Attendees
+  // receive badges for guests" never matches "Attendees receive badges"
+  // (RT6-A10), and an uncovered word in a different position never matches.
   const leftovers: string[] = [];
+  const residue: string[] = [];
+  let run: Tok[] = [];
+  let runHasVocab = false;
+  const flush = () => {
+    if (runHasVocab) {
+      const at = roleSpans.filter(([, e]) => e <= run[0].start).length;
+      residue.push(`${at}:${run.map((t) => t.low).join(" ")}`);
+    }
+    run = [];
+    runHasVocab = false;
+  };
   for (const tk of toks) {
-    if (ranges.some(([s, e]) => tk.start >= s && tk.end <= e)) continue;
+    if (ranges.some(([s, e]) => tk.start >= s && tk.end <= e)) { flush(); continue; }
     const t = tk.low;
+    run.push(tk);
     // a quantifier is typed meaning: uncovered, it is a leftover, never skipped
     if (QUANT_WORDS.has(t)) { leftovers.push(t); continue; }
+    if (EVENT_VOCAB.has(t)) { runHasVocab = true; continue; }
     if (FUNCTION_WORDS.has(t)) continue;
     if (FRAMING_WORDS.has(t)) continue; // greeting / CTA words carry no claim
-    if (EVENT_VOCAB.has(t)) continue; // ordinary event-post nouns carry no claim
     leftovers.push(t); // a numeral or relation word no span covered is NOT discarded
   }
+  flush();
   if (leftovers.length > 0) return { ok: false, reason: `unparsed words: ${leftovers[0]}` };
-  return { ok: true };
+  return { ok: true, residue };
 }
 
 function isMonthOrWeekday(w: string): boolean {
@@ -663,13 +837,18 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   const text = c.text;
   if (typeof text !== "string" || !text.trim()) return { ...base, kind: "hold", reason: "empty clause" };
 
+  // REDTEAM6 invariant 1: the raw sentence was classified before any
+  // punctuation was set aside; a quoted or interrogative sentence HOLDs.
+  if (c.rawHold) return { ...base, kind: "hold", reason: c.rawHold };
+
   if (isFraming(text)) return { ...base, kind: "framing" };
 
   // Invisible, combining, control, non-NFC or non-Latin look-alike text never types.
   if (textUnsafe(text)) return { ...base, kind: "hold", reason: "unsafe text" };
 
-  // Quotation is not the author's or source's own assertion (REDTEAM A33-A35).
-  if (/["\u201c\u201d]/.test(text)) return { ...base, kind: "hold", reason: "quotation" };
+  // Quotation is not the author's or source's own assertion (REDTEAM A33-A35,
+  // RT6-B01-B04): any quote mark other than a letter'letter apostrophe.
+  if (rawQuoted(text)) return { ...base, kind: "hold", reason: "quotation" };
 
   // Report frame: "<reporter> confirms/announced ... that <fact>".
   const rf = reportFrame(text);
@@ -693,6 +872,12 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   const sc = checkSpans(text, c.spans, c.frame);
   if (!sc.ok) return { ...base, kind: "hold", reason: sc.reason };
   const roles = sc.roles;
+  // A question mark inside the clause, outside a URL link span, is interrogative.
+  {
+    const ls = sc.list.find((n) => n.role === "link")?.span;
+    const outside = ls ? text.slice(0, ls.start) + text.slice(ls.end) : text;
+    if (QUESTION_CH.test(outside)) return { ...base, kind: "hold", reason: "question" };
+  }
 
   // subject (an implied subject is THIS_EVENT and nothing else)
   let subjRes: SubjectRes = { canonical: "THIS_EVENT" };
@@ -859,7 +1044,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   }
 
   // leftover + unknown-word check
-  const lo = leftoverCheck(text, roles, covered, consumedCues, policy);
+  const lo = leftoverCheck(text, roles, covered, sc.list.map((n) => [n.span.start, n.span.end] as [number, number]), consumedCues, policy);
   if (!lo.ok) return { ...base, subjectKey, kind: "hold", reason: lo.reason };
 
   // Role-span integrity: a surviving fact clause must have every content role
@@ -927,6 +1112,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     context,
     tense,
     modality,
+    residue: lo.residue ?? [],
     eventId: subjRes.orgWide ? "ORG_WIDE" : eventId,
   };
   return { ...base, subjectKey, kind: "fact", slots };

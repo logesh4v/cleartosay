@@ -65,6 +65,10 @@ export interface ExtractedClause {
   spans?: RoleSpans; // the only roles the core reads
   roles?: Roles; // legacy, ignored by the core
   sourceFactHint?: string; // ignored by the matcher (a hint only)
+  // Set ONLY by the core's raw-text classification (bindProvenance): the raw
+  // sentence is quoted or interrogative, so the clause HOLDs. Any value an
+  // extractor sends is discarded and re-derived.
+  rawHold?: "quotation" | "question";
 }
 
 export interface Extraction {

@@ -146,6 +146,7 @@ function diffSlots(d: Slots, f: Slots): string[] {
   if (!setEq(d.context, f.context)) diffs.push("context");
   if (foldTense(d) !== foldTense(f)) diffs.push("tense");
   if ((d.modality ?? "REALIS") !== (f.modality ?? "REALIS")) diffs.push("modality");
+  if ((d.residue ?? []).join("|") !== (f.residue ?? []).join("|")) diffs.push("residue");
   return diffs;
 }
 
@@ -294,18 +295,55 @@ function isTainted(taints: Taints, d: Slots, draftEventId: string): boolean {
   return false;
 }
 
+// REDTEAM6 invariant 5: lifecycle metadata is validated before it is used.
+// Source ids must be unique; every supersedes edge must name an existing
+// source in the SAME event, from a correcting source strictly newer than its
+// target (both timestamps valid), and never itself. Strict chronology also
+// makes a cycle impossible: a cycle would need a loop of strictly increasing
+// instants. An invalid edge or duplicate id taints every event it touches, so
+// no stale fact is reused past bad metadata (RT6-D01, D09, D10). Valid edges
+// are returned scoped as "eventId|sourceId", never as a bare id.
+function validSupersession(sources: SourceInput[], taints: Taints): Set<string> {
+  const count = new Map<string, number>();
+  for (const s of sources) count.set(s.sourceId, (count.get(s.sourceId) ?? 0) + 1);
+  for (const s of sources) if (count.get(s.sourceId)! > 1) taints.add(taintKey(s.eventId, "*"));
+  const byId = new Map(sources.map((s) => [s.sourceId, s] as const));
+  const edges = new Set<string>();
+  for (const src of sources) {
+    if (src.retired) continue;
+    for (const id of src.supersedes ?? []) {
+      const t = byId.get(id);
+      const ok = !!t && typeof id === "string" && id !== src.sourceId
+        && count.get(id) === 1 && count.get(src.sourceId) === 1
+        && t.eventId === src.eventId
+        && validInstant(src.approvedAt) && validInstant(t.approvedAt)
+        && instant(src.approvedAt) > instant(t.approvedAt);
+      if (ok) { edges.add(`${t!.eventId}|${id}`); continue; }
+      taints.add(taintKey(src.eventId, "*"));
+      if (t) taints.add(taintKey(t.eventId, "*"));
+    }
+  }
+  return edges;
+}
+
+// A neutral hashtag is decoration (pipeline.ts lexGap); it is removed before
+// any lexical lifecycle scan so "#Update" can never mark a source a correction.
+const stripHashtags = (t: string) => t.replace(/#[A-Za-z]+(?![\p{L}\p{N}_])/gu, " ");
+
 function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taints): SourceFact[] {
   const facts: SourceFact[] = [];
-  const supersededIds = new Set<string>();
+  const supersededKeys = validSupersession(input.sources, taints);
+  const factEvent = new Map<SourceFact, string>();
   for (const src of input.sources) {
     // Raw-text safety runs before the extraction is trusted at all.
     const unsafe = rawUnsafe(src.text);
     const prov = unsafe ? null : bindProvenance(extractor.extractSource(src.text), src.text, "source");
-    const headings = [...rawHeadings(src.text), ...(prov?.headings ?? [])];
+    const lexText = stripHashtags(src.text);
+    const headings = [...rawHeadings(lexText), ...(prov?.headings ?? [])];
     const unknownHeading = headings.some((h) => !KNOWN_HEADINGS.has(h));
     // trusted metadata first, lexical marker and known heading as backup
     const marked = src.lifecycle === "correction" || (src.supersedes?.length ?? 0) > 0
-      || CORRECTION_MARKER.test(src.text) || headings.some((h) => KNOWN_HEADINGS.has(h));
+      || CORRECTION_MARKER.test(lexText) || headings.some((h) => KNOWN_HEADINGS.has(h));
     // An unsafe, unbound (offsets/tiling failed) or unknown-heading source is
     // unreadable: it backs nothing and taints its whole event, so a stale fact
     // is never reused past it (REDTEAM5 A04, A05, A13, A51-A55, A60).
@@ -313,7 +351,6 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taint
       if (!src.retired) taints.add(taintKey(src.eventId, "*"));
       continue;
     }
-    if (!src.retired) for (const id of src.supersedes ?? []) supersededIds.add(id);
     const typed = typeExtraction({ clauses: prov.clauses }, src.eventId, input.policy);
     const badTimestamp = !validInstant(src.approvedAt);
     if (!src.retired) {
@@ -329,7 +366,7 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taint
     }
     for (const t of typed) {
       if (t.kind !== "fact" || !t.slots) continue; // framing/hold/unreduced support nothing
-      facts.push({
+      const fact: SourceFact = {
         sourceId: src.sourceId,
         sentenceId: t.sentenceId,
         clauseSpan: t.text,
@@ -341,11 +378,13 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taint
         disjunct: t.disjunct,
         marked,
         slots: t.slots,
-      });
+      };
+      facts.push(fact);
+      factEvent.set(fact, src.eventId);
     }
   }
-  // trusted supersedes metadata retires the named sources wholesale
-  for (const f of facts) if (supersededIds.has(f.sourceId)) f.retired = true;
+  // validated supersedes metadata retires the named (eventId, sourceId) wholesale
+  for (const f of facts) if (supersededKeys.has(`${factEvent.get(f)}|${f.sourceId}`)) f.retired = true;
   retireSuperseded(facts);
   return facts;
 }

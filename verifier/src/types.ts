@@ -78,6 +78,9 @@ export interface Slots {
   context?: string[]; // a set of normalized place/condition phrases
   tense?: Tense;
   modality?: Modality;
+  // Uncovered event-vocabulary runs, position-anchored ("3:for guests").
+  // Compared exactly; only ever narrows a match (REDTEAM6 invariant 3).
+  residue?: string[];
   eventId?: string; // event scope, or ORG_WIDE
 }
 
