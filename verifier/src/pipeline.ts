@@ -11,7 +11,7 @@ import {
   FRAMING_WORDS, FUNCTION_WORDS, ASSERTIVE_REPORT_VERBS, HEARSAY_REPORT_VERBS,
   HEDGE_LABELS, EVENT_VOCAB,
 } from "./tables.ts";
-import { parseNumber, parseDate, parseMoney } from "./parse.ts";
+import { parseNumber, parseDate, parseMoney, normalizeUrl } from "./parse.ts";
 import type { DateOrder } from "./parse.ts";
 
 export interface Policy {
@@ -54,6 +54,7 @@ const STATUS_VOCAB: Record<string, string> = {
   "sold out": "SOLD_OUT", soldout: "SOLD_OUT",
   cancelled: "CANCELLED", canceled: "CANCELLED",
   confirmed: "CONFIRMED", official: "OFFICIAL",
+  included: "INCLUDED",
 };
 function statusCanonical(surface: string): string | null {
   return STATUS_VOCAB[surface.trim().toLowerCase()] ?? null;
@@ -216,6 +217,9 @@ function frameOrderOk(frame: string | undefined, text: string, roles: NonNullabl
   if (frame === "F8") {
     const s = at(roles.subject), v = at(roles.relationVerb), r = at(roles.recipient);
     if (s < 0 || v < 0 || r < 0) return true;
+    // a reflexive recipient (the subject is itself the receiver, e.g.
+    // "participants receive a certificate") carries no trailing-order constraint
+    if (roles.subject && roles.recipient && roles.subject.toLowerCase() === roles.recipient.toLowerCase()) return s < v;
     return s < v && v < r;
   }
   return true;
@@ -514,6 +518,9 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     const op = /\bor\b/.test(lowText) ? "OR" : "AND";
     object = op + ":" + roles.topics.map((t) => t.trim().toLowerCase()).sort().join("|");
   }
+  // LINK / material location: the link or location surface is the compared slot,
+  // so "the link is on the event page" never matches a different destination.
+  if (relationId === "LINK" && roles.link) object = normalizeUrl(roles.link);
 
   const slots: Slots = {
     subject,

@@ -35,6 +35,14 @@ export const RELATIONS: RelationDef[] = [
   { id: "LINK", synonyms: ["register at", "sign up at", "link"] },
   { id: "CONTACT", synonyms: ["contact", "call", "email"] },
   { id: "HAS", synonyms: ["has access", "has", "have"] },
+  // REDTEAM-2 round-2: a small set of strict typed kinds real posts use. Each is
+  // a closed verb list; the number/object/recipient slots are compared like any
+  // other relation, and an unknown verb still falls through to HOLD.
+  { id: "DURATION", synonyms: ["lasts", "runs for"], defaultUnit: "minute" },
+  { id: "INCLUDES", synonyms: ["includes", "include"] },
+  { id: "RECEIVES", synonyms: ["receive", "receives"] },
+  { id: "REQUIRES", synonyms: ["need", "needs", "require", "requires"] },
+  { id: "ROUTES_TO", synonyms: ["go", "goes", "go to", "goes to"] },
 ];
 
 // Unit words -> unit id. NONE equals only NONE.
@@ -56,6 +64,10 @@ export const UNITS: Record<string, string> = {
   "%": "percent",
   minute: "minute",
   minutes: "minute",
+  hour: "hour",
+  hours: "hour",
+  second: "second",
+  seconds: "second",
   volunteer: "volunteer",
   volunteers: "volunteer",
   exit: "exit",
@@ -151,6 +163,7 @@ export const AUTHORITY_CUES: { phrase: string; tag: string; defaultTarget?: stri
   { phrase: "cancelled", tag: "CANCELLED", defaultTarget: "self" },
   { phrase: "canceled", tag: "CANCELLED", defaultTarget: "self" },
   { phrase: "confirmed", tag: "CONFIRMED", defaultTarget: "self" },
+  { phrase: "included", tag: "INCLUDED", defaultTarget: "self" },
 ];
 
 // Report / denial verbs and evaluative predicates: a sentence where one governs
@@ -186,7 +199,7 @@ export const EVENT_VOCAB = new Set([
   "releases", "session", "sessions", "rescheduled", "reschedule", "moved", "move",
   "moves", "relocated", "relocate", "postponed", "postpone", "previously", "now",
   "still", "online", "ends", "end", "shown", "installs", "doors",
-  "ticket", "tickets",
+  "ticket", "tickets", "livestream",
 ]);
 
 // Subordinators that make a sentence too_complex. "as" (role marker), "until"/
