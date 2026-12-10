@@ -181,28 +181,48 @@ export const EVALUATIVE_PREDICATES = ["true", "false", "correct", "wrong", "like
 // REDTEAM10: every assertive verb with its closed inflections, so the report
 // grammar (pipeline.ts parseReportPrefix) can check form against auxiliary and
 // subject number. Order: base, 3sg, past, past participle.
+// REDTEAM11: only verbs that commit the reporter to the complement being true
+// reduce. Factive: show, verify, clarify, confirm, document. Official
+// commitment (policy: an approved reporter's announcement, statement,
+// declaration or reiteration is its own assertion): announce, state, declare,
+// reiterate. Incidental communication verbs (mention, note, write, and every
+// verb not listed: say, tell, post, share, add, suggest ...) do not entail the
+// complement: "The note mentions that entry is free" reports a mention, not a
+// fact. They are not here, so the prefix is unparsed and HOLDs on both sides.
 const REPORT_VERB_LEMMAS: Array<[string, string, string, string]> = [
   ["confirm", "confirms", "confirmed", "confirmed"],
   ["announce", "announces", "announced", "announced"],
   ["state", "states", "stated", "stated"],
-  ["note", "notes", "noted", "noted"],
-  ["mention", "mentions", "mentioned", "mentioned"],
   ["show", "shows", "showed", "shown"],
-  ["write", "writes", "wrote", "written"],
   ["verify", "verifies", "verified", "verified"],
   ["clarify", "clarifies", "clarified", "clarified"],
   ["declare", "declares", "declared", "declared"],
   ["document", "documents", "documented", "documented"],
   ["reiterate", "reiterates", "reiterated", "reiterated"],
 ];
+// REDTEAM11: communication verbs that do NOT entail their complement. A
+// prefix with one of these never reduces to its embedded fact; it is typed as
+// an attribution claim ("<reporter> <verb> that Y" is the compared context
+// "attributed: <prefix>"), which matches only the same attribution in an
+// approved source. "The email wrote that entry is free" never equals "Entry
+// is free", on either side (RT11-C01-C14, F01, F02).
+const COMMUNICATION_VERB_LEMMAS: Array<[string, string, string, string]> = [
+  ["mention", "mentions", "mentioned", "mentioned"],
+  ["note", "notes", "noted", "noted"],
+  ["write", "writes", "wrote", "written"],
+];
 export type ReportVerbForm = "base" | "s" | "past" | "pp";
-export const REPORT_VERB_FORMS: Record<string, Set<ReportVerbForm>> = {};
-for (const forms of REPORT_VERB_LEMMAS) {
-  (["base", "s", "past", "pp"] as const).forEach((f, i) => {
-    (REPORT_VERB_FORMS[forms[i]] ??= new Set()).add(f);
-  });
+function verbForms(lemmas: Array<[string, string, string, string]>): Record<string, Set<ReportVerbForm>> {
+  const out: Record<string, Set<ReportVerbForm>> = {};
+  for (const forms of lemmas) {
+    (["base", "s", "past", "pp"] as const).forEach((f, i) => { (out[forms[i]] ??= new Set()).add(f); });
+  }
+  return out;
 }
-export const ASSERTIVE_REPORT_VERBS = Object.keys(REPORT_VERB_FORMS);
+export const REPORT_VERB_FORMS = verbForms(REPORT_VERB_LEMMAS);
+export const COMMUNICATION_VERB_FORMS = verbForms(COMMUNICATION_VERB_LEMMAS);
+// every verb form that makes "<prefix> that <fact>" a report frame
+export const ASSERTIVE_REPORT_VERBS = [...Object.keys(REPORT_VERB_FORMS), ...Object.keys(COMMUNICATION_VERB_FORMS)];
 
 // REDTEAM10: closed reporter nouns (singular -> plural). A report prefix
 // reduces only when its subject is a determiner plus one of these, or a
@@ -218,38 +238,56 @@ export const REPORTER_DETERMINERS = new Set(["the", "this", "our"]);
 // One optional manner/time adverb inside a report prefix. Closed.
 export const REPORT_ADVERBS = new Set(["formally", "officially", "publicly", "already", "also", "again", "recently"]);
 
-// REDTEAM10: closed-class words that may never fill an OPEN slot (noun, verb,
-// adjective) of the condition grammar. An open slot also rejects any -ly word
-// (adverbs: "supposedly", "ostensibly"). This list only narrows what the
-// grammar accepts; the grammar itself is the allowlist.
-export const CLOSED_CLASS = new Set([
-  // wh-words and subordinators
-  "who", "whom", "whose", "which", "what", "when", "where", "why", "how", "whether", "if",
-  "unless", "provided", "providing", "given", "assuming", "supposing", "once", "until", "till",
-  "while", "whereas", "because", "although", "though", "lest", "whenever", "wherever", "whoever",
-  "whatever", "whichever", "as", "case", "so", "than", "that", "since", "after", "before", "even",
-  // prepositions
-  "of", "among", "amongst", "amid", "in", "on", "at", "by", "for", "with", "without", "from", "to",
-  "into", "onto", "about", "between", "per", "via", "over", "under", "during", "within", "across",
-  "through", "against", "like", "except", "besides", "beyond", "despite", "toward", "towards",
-  // determiners, quantifiers, pronouns
-  "the", "a", "an", "this", "that", "these", "those", "our", "your", "their", "its", "my", "his", "her",
-  "each", "every", "all", "some", "most", "no", "any", "both", "either", "neither", "none", "only",
-  "it", "they", "he", "she", "we", "you", "i", "us", "me", "them", "him",
-  "someone", "anyone", "everyone", "nobody", "everybody", "somebody", "anybody", "something",
-  "anything", "nothing", "everything",
-  // auxiliaries, modals, negation
-  "do", "does", "did", "is", "are", "am", "was", "were", "be", "been", "being", "has", "have", "had",
-  "can", "could", "will", "would", "shall", "should", "may", "might", "must", "ought", "not", "never",
-  // uncertainty and focus words without -ly
-  "perhaps", "maybe", "perchance", "mayhaps", "allegedly", "reportedly", "just", "exactly", "even",
-  // hypothetical / attitude verbs: never an open slot inside a condition
-  "suppose", "imagine", "assume", "pretend", "presume", "guess", "wonder", "hope", "hopes",
-  "think", "believe", "expect", "doubt", "ask", "asks", "check", "consider", "say", "says", "said",
-  "and", "or", "but", "nor", "yet", "then", "too", "also", "still", "already", "again",
-]);
 // Closed adverbial particles allowed after a condition verb ("who arrive early").
 export const CONDITION_PARTICLES = new Set(["early", "late", "online", "up", "out"]);
+
+// REDTEAM11: every slot of the condition grammar is a closed table. A token
+// that is on none of these cannot fill any slot, so the range is unparsed
+// (HOLD). Add a word only with its semantic class and a test.
+// Event predicates (settled events, no epistemic / evidential / hedging verb:
+// seem, appear, look, feel, risk, suggest are deliberately absent).
+// Order: base, 3sg, past.
+const CONDITION_VERB_LEMMAS: Array<[string, string, string]> = [
+  ["register", "registers", "registered"],
+  ["open", "opens", "opened"],
+  ["close", "closes", "closed"],
+  ["start", "starts", "started"],
+  ["begin", "begins", "began"],
+  ["end", "ends", "ended"],
+  ["finish", "finishes", "finished"],
+  ["arrive", "arrives", "arrived"],
+  ["attend", "attends", "attended"],
+  ["join", "joins", "joined"],
+  ["clear", "clears", "cleared"],
+  ["sell", "sells", "sold"], // only with the particle "out" (parseConditionRange)
+];
+export type ConditionVerbForm = "base" | "s" | "past";
+export const CONDITION_VERB_FORMS: Record<string, { lemma: string; forms: Set<ConditionVerbForm> }> = {};
+for (const forms of CONDITION_VERB_LEMMAS) {
+  (["base", "s", "past"] as const).forEach((f, i) => {
+    (CONDITION_VERB_FORMS[forms[i]] ??= { lemma: forms[0], forms: new Set() }).forms.add(f);
+  });
+}
+// Copular complements that are a settled state.
+export const CONDITION_STATES = new Set(["open", "closed", "ready", "full", "free", "live", "available", "confirmed", "shown", "over", "complete"]);
+// Condition head nouns with their grammatical number. No quantity nouns
+// (capacity, attendance, quota, stock, cost): a quantity is never opaque.
+export const CONDITION_NOUNS: Record<string, "sg" | "pl"> = {
+  registration: "sg", "check-in": "sg", payment: "sg", entry: "sg", seating: "sg",
+  catering: "sg", lunch: "sg", door: "sg", doors: "pl", divider: "sg", hall: "sg",
+  room: "sg", desk: "sg", card: "sg", meetup: "sg", session: "sg", workshop: "sg",
+  venue: "sg", event: "sg", organiser: "sg", organizer: "sg", organisers: "pl",
+  organizers: "pl", volunteer: "sg", volunteers: "pl", participants: "pl",
+  attendees: "pl", speakers: "pl", students: "pl", members: "pl", tickets: "pl",
+};
+// Closed noun modifiers; a modifier needs a determiner ("the main hall").
+export const CONDITION_MODIFIERS = new Set(["main", "side", "student", "backup", "morning", "afternoon", "evening", "larger", "smaller", "front", "back"]);
+// Closed name heads; a name is HEAD plus one capital letter or digit run
+// ("Hall A", "Room 2"). The id is an identifier, compared exactly, not a quantity.
+export const CONDITION_NAME_HEADS = new Set(["Hall", "Room", "Track", "Stage", "Gate", "Door", "Lab", "Block"]);
+// Ordinals are quantities too; with number words, digits, units and currency
+// they make a condition range unparsed (pipeline.ts conditionQuantity).
+export const ORDINAL_WORDS = new Set(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "last"]);
 // Denial / hearsay verbs keep a report frame too_complex (REDTEAM must-HOLD SB3).
 export const HEARSAY_REPORT_VERBS = ["deny", "denied", "denies", "claim", "claims", "claimed", "rumour", "rumoured", "alleged", "alleges", "reportedly", "allegedly", "say", "says", "said", "report", "reports", "reported"];
 

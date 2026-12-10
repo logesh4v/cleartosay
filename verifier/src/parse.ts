@@ -163,6 +163,16 @@ function parseWords(ws: string[]): bigint | null {
   return total;
 }
 
+// REDTEAM11: true for any word of the number-word grammar (ones, tens,
+// "tens-ones", scales) or a relative quantity word. Used to keep quantities
+// out of the opaque condition range (pipeline.ts parseConditionRange).
+export function isNumberWord(w: string): boolean {
+  const s = w.toLowerCase();
+  const hy = /^([a-z]+)-([a-z]+)$/.exec(s);
+  if (hy && TENS[hy[1]] !== undefined && ONES[hy[2]] !== undefined) return true;
+  return ONES[s] !== undefined || TENS[s] !== undefined || SCALES[s] !== undefined || RELATIVE_WORDS.has(s) || s === "dozen";
+}
+
 // Parse a number from a surface string: digits (with , grouping), a decimal,
 // or number words. Relative words => relative:true. Bad grouping, signs,
 // exponents, leading zeros, over-long digit runs and ungrammatical word

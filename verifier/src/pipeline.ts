@@ -9,10 +9,11 @@ import {
   MODALITY_CUES, PAST_AUX, FUTURE_AUX, AUTHORITY_CUES,
   EVALUATIVE_PREDICATES, SUBORDINATORS, PRONOUN_SUBJECTS, POSSESSIVE_DETERMINERS,
   FRAMING_WORDS, FUNCTION_WORDS, ASSERTIVE_REPORT_VERBS, HEARSAY_REPORT_VERBS,
-  HEDGE_LABELS, EVENT_VOCAB, REPORT_VERB_FORMS, REPORTER_NOUNS, REPORTER_DETERMINERS,
-  REPORT_ADVERBS, CLOSED_CLASS, CONDITION_PARTICLES,
+  HEDGE_LABELS, EVENT_VOCAB, REPORT_VERB_FORMS, COMMUNICATION_VERB_FORMS, REPORTER_NOUNS, REPORTER_DETERMINERS,
+  REPORT_ADVERBS, CONDITION_PARTICLES, CONDITION_VERB_FORMS, CONDITION_STATES,
+  CONDITION_NOUNS, CONDITION_MODIFIERS, CONDITION_NAME_HEADS, ORDINAL_WORDS,
 } from "./tables.ts";
-import { parseNumber, parseDate, parseMoney, hasCurrencyMarker, normalizeUrl } from "./parse.ts";
+import { parseNumber, parseDate, parseMoney, hasCurrencyMarker, normalizeUrl, isNumberWord } from "./parse.ts";
 import type { DateOrder } from "./parse.ts";
 
 export interface Policy {
@@ -784,7 +785,9 @@ export function parseReportPrefix(text: string, thatIdx: number, policy: Policy)
   if (["has", "have", "had", "did"].includes(w[i])) { aux = w[i]; i++; }
   if (REPORT_ADVERBS.has(w[i])) i++;
   if (i !== w.length - 1) return false; // exactly one verb, last, nothing else
-  const forms = REPORT_VERB_FORMS[w[i]];
+  // REDTEAM11: a communication verb parses too, but is typed as attribution
+  // (reportAttribution), never reduced to the embedded fact.
+  const forms = REPORT_VERB_FORMS[w[i]] ?? COMMUNICATION_VERB_FORMS[w[i]];
   if (!forms) return false;
   if (aux === "has") return !plural && forms.has("pp");
   if (aux === "have") return plural && forms.has("pp");
@@ -794,6 +797,17 @@ export function parseReportPrefix(text: string, thatIdx: number, policy: Policy)
   if (forms.has("s")) return !plural;
   if (forms.has("base")) return plural;
   return false;
+}
+
+// REDTEAM11: the compared attribution claim of an accepted report prefix whose
+// verb is a non-entailing communication verb (mention / note / write), else
+// null. "The email wrote that entry is free" types as the fact plus context
+// "attributed: the email wrote", so it backs or is backed only by the same
+// attribution, never by or as the bare fact.
+export function reportAttribution(text: string, thatIdx: number): string | null {
+  const prefix = text.slice(0, thatIdx).trim().toLowerCase();
+  const verb = prefix.split(" ").pop() ?? "";
+  return COMMUNICATION_VERB_FORMS[verb] ? `attributed: ${prefix}` : null;
 }
 
 // REDTEAM9 invariant 1, REDTEAM10 allowlist: a report prefix is its own
@@ -807,33 +821,39 @@ function classifyReportPrefix(text: string, thatIdx: number, policy: Policy): Fo
   return "unparsed";
 }
 
-// REDTEAM10: ALLOWLIST condition grammar. A condition range (from its
+// REDTEAM10/11: CLOSED condition grammar. A condition range (from its
 // subordinator to the first comma, the first role span after it, or the clause
-// end) is reduced only when the WHOLE range parses as one declarative clause:
+// end) is reduced only when the WHOLE range parses as one declarative clause
+// whose every slot is filled from a closed table (tables.ts):
 //   when  NP VP          ("when registration is open", "when doors open")
 //   who|which VP         ("who register", "which is the larger room")
-//   NP = [the|a|an|this|our] (OPEN | Name [Name] [Name])
-//   VP = (is|are|was|were) [DET] X [X]       copular complement, X = OPEN or Name
-//      | (can|will) OPEN [PARTICLE]          modal + base verb
-//      | OPEN-s|OPEN-ed [NP | PARTICLE]      finite verb with optional object
-//      | OPEN [PARTICLE]                     base verb, no object
-// OPEN is a lowercase word (letters, hyphens) that is not closed-class
-// (CLOSED_CLASS) and does not end in -ly; Name is a capitalised word or a
-// single capital/digit token after it, also not closed-class. Every token must
-// be consumed. A second wh-word, whether/if/in case/as long as/assuming, an
-// uncertainty adverb, or an auxiliary before the subject cannot fill any slot,
-// so it is unparsed (HOLD). An auxiliary followed by a determiner or Name
-// inside an ordinary copular predicate ("the hall is Hall B") is a complement,
-// not inversion.
-function openWord(t: Tok | undefined, raw: string): boolean {
-  return !!t && /^[a-z][a-z-]*$/.test(raw) && !CLOSED_CLASS.has(t.low) && !/ly$/.test(t.low);
+//   NP   = [DET] NOUN | DET MOD NOUN | HEAD ID       ("the main hall", "Hall B")
+//   VP   = COP (STATE | NP)                           copula agrees with subject
+//        | (can|will) VERB-base [PARTICLE]
+//        | VERB-form [PARTICLE | NP]                  form agrees with subject
+// DET the/a/an/this/our; NOUN CONDITION_NOUNS (with number); MOD
+// CONDITION_MODIFIERS; HEAD CONDITION_NAME_HEADS; ID one capital or a digit
+// run; STATE CONDITION_STATES; VERB CONDITION_VERB_FORMS (settled event
+// predicates only, no seem/appear/look/feel/risk/suggest); PARTICLE
+// CONDITION_PARTICLES. The subject of who/which is the antecedent noun right
+// before the range. REDTEAM11: a quantity (digit outside a name ID, number
+// word, ordinal, unit, currency) anywhere in the range is never opaque
+// context, so the range is unparsed (HOLD). Any token outside its slot's table
+// is unparsed (HOLD); no slot accepts an arbitrary word.
+type Num = "sg" | "pl";
+function conditionQuantity(ts: Tok[], raw: (t: Tok) => string): boolean {
+  return ts.some((t, i) => {
+    const w = raw(t);
+    if (/[0-9]/.test(w)) return !(/^[0-9]+$/.test(w) && i > 0 && CONDITION_NAME_HEADS.has(raw(ts[i - 1])));
+    return isNumberWord(t.low) || ORDINAL_WORDS.has(t.low) || (!!UNITS[t.low] && !CONDITION_NOUNS[t.low]) || hasCurrencyMarker(w);
+  });
 }
-function nameWord(t: Tok | undefined, raw: string, first: boolean): boolean {
-  if (!t) return false;
-  // a single capital or a number after a name is a name part ("Hall A", "Room 2")
-  if (!first && /^([A-Z]|[0-9]+)$/.test(raw)) return true;
-  if (CLOSED_CLASS.has(t.low) || /ly$/.test(t.low)) return false;
-  return /^[A-Z][a-z]+$/.test(raw);
+function antecedentNumber(text: string, start: number): Num | null {
+  const prev = [...tokensOf(text)].reverse().find((t) => t.end <= start);
+  if (!prev) return null;
+  const n = CONDITION_NOUNS[prev.low];
+  if (n) return n;
+  return /^[a-z]{2,}s$/.test(prev.low) ? "pl" : "sg";
 }
 export function parseConditionRange(text: string, range: { start: number; end: number }): boolean {
   const raw = text.slice(range.start, range.end);
@@ -842,45 +862,53 @@ export function parseConditionRange(text: string, range: { start: number; end: n
   const r = (t: Tok) => text.slice(t.start, t.end);
   const sub = ts[0]?.low;
   if (sub !== "when" && sub !== "who" && sub !== "which") return false;
-  const isDet = (t?: Tok) => !!t && ["the", "a", "an", "this", "our"].includes(t.low);
-  const open = (i: number) => openWord(ts[i], ts[i] ? r(ts[i]) : "");
-  // NP from i: every index where an NP starting at i can end
-  // ([DET] OPEN, [DET] OPEN OPEN, [DET] Name [Name] [Name])
-  const np = (i: number): number[] => {
-    if (isDet(ts[i])) i++;
-    // a two-word compound needs its determiner ("the student card"), so a bare
-    // "suppose registration" never reads as a noun phrase
-    if (open(i)) return isDet(ts[i - 1]) && open(i + 1) ? [i + 1, i + 2] : [i + 1];
-    if (!nameWord(ts[i], ts[i] ? r(ts[i]) : "", true)) return [];
-    let j = i + 1;
-    while (j < ts.length && j < i + 3 && nameWord(ts[j], r(ts[j]), false)) j++;
-    return [j];
+  if (conditionQuantity(ts, r)) return false;
+  const isDet = (i: number) => !!ts[i] && ts[i].low === r(ts[i]) && ["the", "a", "an", "this", "our"].includes(ts[i].low);
+  const noun = (i: number): Num | undefined => (ts[i] && ts[i].low === r(ts[i]) ? CONDITION_NOUNS[ts[i].low] : undefined);
+  const mod = (i: number) => !!ts[i] && ts[i].low === r(ts[i]) && CONDITION_MODIFIERS.has(ts[i].low);
+  // NP from i: every [end, number] an NP starting at i can have
+  const np = (i: number): Array<[number, Num]> => {
+    const out: Array<[number, Num]> = [];
+    if (ts[i] && CONDITION_NAME_HEADS.has(r(ts[i])) && ts[i + 1] && /^([A-Z]|[0-9]+)$/.test(r(ts[i + 1]))) out.push([i + 2, "sg"]);
+    let j = i;
+    if (isDet(j)) j++;
+    const n0 = noun(j);
+    if (n0) out.push([j + 1, n0]);
+    if (j > i && mod(j)) { const n1 = noun(j + 1); if (n1) out.push([j + 2, n1]); }
+    return out;
   };
   const particle = (i: number) => i < ts.length && CONDITION_PARTICLES.has(ts[i].low);
-  const vp = (i: number): boolean => {
+  const verb = (i: number) => (ts[i] && ts[i].low === r(ts[i]) ? CONDITION_VERB_FORMS[ts[i].low] : undefined);
+  const vp = (i: number, num: Num): boolean => {
     const t = ts[i];
     if (!t) return false;
-    if (["is", "are", "was", "were"].includes(t.low)) {
-      let j = i + 1;
-      if (isDet(ts[j])) j++;
-      const k0 = j;
-      while (j < ts.length && j < k0 + 2 && (openWord(ts[j], r(ts[j])) || nameWord(ts[j], r(ts[j]), j === k0) || nameWord(ts[j], r(ts[j]), false))) j++;
-      return j > k0 && j === ts.length;
+    const cop: Record<string, Num> = { is: "sg", was: "sg", are: "pl", were: "pl" };
+    if (cop[t.low]) {
+      if (cop[t.low] !== num) return false;
+      const j = i + 1;
+      if (j + 1 === ts.length && ts[j].low === r(ts[j]) && CONDITION_STATES.has(ts[j].low)) return true;
+      return np(j).some(([e]) => e === ts.length);
     }
+    const tail = (v: { lemma: string }, j: number, objOk: boolean): boolean => {
+      if (v.lemma === "sell") return particle(j) && ts[j].low === "out" && j + 1 === ts.length;
+      if (j === ts.length) return true;
+      if (particle(j) && j + 1 === ts.length) return true;
+      return objOk && np(j).some(([e]) => e === ts.length);
+    };
     if (t.low === "can" || t.low === "will") {
-      if (!openWord(ts[i + 1], ts[i + 1] ? r(ts[i + 1]) : "")) return false;
-      const j = i + 2;
-      return j === ts.length || (particle(j) && j + 1 === ts.length);
+      const v = verb(i + 1);
+      return !!v && v.forms.has("base") && tail(v, i + 2, false);
     }
-    if (!openWord(t, r(t))) return false;
-    const j = i + 1;
-    if (j === ts.length) return true;
-    if (particle(j) && j + 1 === ts.length) return true;
-    if (/(s|ed)$/.test(t.low)) return np(j).includes(ts.length);
-    return false;
+    const v = verb(i);
+    if (!v) return false;
+    const agrees = (v.forms.has("past") && t.low !== v.lemma) || (num === "sg" ? v.forms.has("s") : v.forms.has("base"));
+    if (!agrees) return false;
+    // finite 3sg/past may take an object ("the organiser opens registration")
+    return tail(v, i + 1, t.low !== v.lemma);
   };
-  if (sub === "when") return np(1).some((i) => vp(i));
-  return vp(1);
+  if (sub === "when") return np(1).some(([i, num]) => vp(i, num));
+  const ante = antecedentNumber(text, range.start);
+  return !!ante && vp(1, ante);
 }
 
 // REDTEAM9 invariant 2, REDTEAM10 allowlist: a condition range is classified
@@ -1284,7 +1312,8 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   const authority = authRes.tags;
   for (const p of authRes.phrases) consumedCues.push(p);
   // a code-derived condition ("when registration closes") is a compared context
-  const context = [...(roles.context ?? []), ...(condPhrase ? [condPhrase] : [])]
+  const attribution = reportHandled ? reportAttribution(text, rf.prefixEnd - 4) : null;
+  const context = [...(roles.context ?? []), ...(condPhrase ? [condPhrase] : []), ...(attribution ? [attribution] : [])]
     .map((x) => x.trim().toLowerCase()).sort();
 
   // Positional coverage: own role spans, typed determiners and link material.
