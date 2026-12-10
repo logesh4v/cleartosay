@@ -9,7 +9,8 @@ import {
   MODALITY_CUES, PAST_AUX, FUTURE_AUX, AUTHORITY_CUES,
   EVALUATIVE_PREDICATES, SUBORDINATORS, PRONOUN_SUBJECTS, POSSESSIVE_DETERMINERS,
   FRAMING_WORDS, FUNCTION_WORDS, ASSERTIVE_REPORT_VERBS, HEARSAY_REPORT_VERBS,
-  HEDGE_LABELS, EVENT_VOCAB,
+  HEDGE_LABELS, EVENT_VOCAB, REPORT_VERB_FORMS, REPORTER_NOUNS, REPORTER_DETERMINERS,
+  REPORT_ADVERBS, CLOSED_CLASS, CONDITION_PARTICLES,
 } from "./tables.ts";
 import { parseNumber, parseDate, parseMoney, hasCurrencyMarker, normalizeUrl } from "./parse.ts";
 import type { DateOrder } from "./parse.ts";
@@ -747,81 +748,184 @@ function reportFrame(text: string): { kind: "assertive" | "block" | null; prefix
 // ---------------------------------------------------------------------------
 export type ExclusionKind = "report" | "condition";
 export const EXCLUSION_KINDS: readonly ExclusionKind[] = ["report", "condition"];
-export interface ForceExclusion { kind: ExclusionKind; start: number; end: number; force: "declarative" | "interrogative" | "imperative"; }
+export interface ForceExclusion { kind: ExclusionKind; start: number; end: number; force: "declarative" | "interrogative" | "imperative" | "unparsed"; }
 
-// Words that make a report prefix a request rather than a statement.
-const REQUEST_WORDS = new Set(["please", "kindly", "let", "lets", "let's", "pls", "plz"]);
-const WH_WORDS = new Set(["who", "whom", "whose", "which", "what", "when", "where", "why", "how", "whether", "if"]);
-const PERFECT_AUX = new Set(["has", "have", "had"]);
-
-// REDTEAM9 invariant 1: a report prefix "<reporter> <assertive verb> that" is
-// its own sentence-force unit. Declarative only as: one or more reporter
-// subject tokens (no auxiliary, request, wh- or negation word), an optional
-// perfect has/have/had, then an assertive verb directly before "that".
-// "Did the organiser confirm" / "Can the team confirm" (auxiliary-subject
-// inversion) is interrogative; "Please confirm", "Please note", "Do note",
-// "Note" (no reporter subject, or a request word) are imperative.
-function classifyReportPrefix(text: string, thatIdx: number): ForceExclusion["force"] {
-  const toks = tokensOf(text).filter((t) => t.end <= thatIdx);
-  if (toks.length === 0) return "imperative";
-  const verb = toks[toks.length - 1];
-  if (!ASSERTIVE_REPORT_VERBS.includes(verb.low)) return "imperative";
-  let subj = toks.slice(0, -1);
-  if (subj.length > 1 && PERFECT_AUX.has(subj[subj.length - 1].low)) subj = subj.slice(0, -1);
-  if (subj.length === 0) return "imperative";
-  if (INVERTING_AUX.test(subj[0].low)) return "interrogative";
-  for (const t of subj) {
-    if (INVERTING_AUX.test(t.low) || WH_WORDS.has(t.low)) return "interrogative";
-    if (REQUEST_WORDS.has(t.low) || countNegation(t.low) > 0) return "imperative";
+// REDTEAM10: ALLOWLIST report grammar. A report prefix (every token before
+// "that") reduces to its embedded fact only when the WHOLE prefix is exactly:
+//   DET REPORTER [AUX] [ADV] VERB
+// DET is the/this/our; REPORTER is one closed reporter noun (REPORTER_NOUNS,
+// singular or plural) or the rest of a determiner-led approved alias ("the
+// organisers"); AUX is has/have/had (perfect: VERB is a past participle) or
+// did (emphatic: VERB is the base form); ADV is one closed adverb
+// (REPORT_ADVERBS); VERB is one closed assertive verb form (REPORT_VERB_FORMS)
+// that agrees with the reporter's number. The prefix text may hold only
+// letters, apostrophes, hyphens and single spaces. Any other token, word order
+// or punctuation is not accounted for and the prefix is "unparsed" (HOLD):
+// "The organiser hopes to confirm", "Everyone note", "Urgently note",
+// "In case the organiser confirms", "FYI, the organiser confirmed".
+export function parseReportPrefix(text: string, thatIdx: number, policy: Policy): boolean {
+  const raw = text.slice(0, thatIdx);
+  if (!/^[A-Za-z'-]+( [A-Za-z'-]+)* $/.test(raw)) return false;
+  const w = raw.trim().split(" ").map((x) => x.toLowerCase());
+  if (w.length < 3 || !REPORTER_DETERMINERS.has(w[0])) return false;
+  // reporter noun phrase: one closed reporter noun, or a determiner-led alias
+  let i = 1;
+  let plural: boolean | null = null;
+  const sing = Object.keys(REPORTER_NOUNS).find((k) => k === w[1]);
+  const plur = Object.keys(REPORTER_NOUNS).find((k) => REPORTER_NOUNS[k] === w[1]);
+  if (sing) { plural = false; i = 2; } else if (plur) { plural = true; i = 2; } else {
+    let best = 0;
+    for (let k = 2; k < w.length; k++) if (Object.prototype.hasOwnProperty.call(policy.aliases, w.slice(0, k).join(" "))) best = k;
+    if (best === 0) return false;
+    i = best;
+    plural = /s$/.test(w[best - 1]);
   }
-  return "declarative";
+  let aux: string | null = null;
+  if (["has", "have", "had", "did"].includes(w[i])) { aux = w[i]; i++; }
+  if (REPORT_ADVERBS.has(w[i])) i++;
+  if (i !== w.length - 1) return false; // exactly one verb, last, nothing else
+  const forms = REPORT_VERB_FORMS[w[i]];
+  if (!forms) return false;
+  if (aux === "has") return !plural && forms.has("pp");
+  if (aux === "have") return plural && forms.has("pp");
+  if (aux === "had") return forms.has("pp");
+  if (aux === "did") return forms.has("base");
+  if (forms.has("past")) return true;
+  if (forms.has("s")) return !plural;
+  if (forms.has("base")) return plural;
+  return false;
 }
 
-// REDTEAM9 invariant 2: a condition range is classified before it is skipped.
-// Interrogative when (a) it opens the clause with "who"/"which" (a fronted
-// wh-clause is a question: "Who can register, entry is free"); (b) "when" is
-// followed directly by an auxiliary ("when is registration open", "When can
-// ..."); (c) an auxiliary inside the range is followed directly by the start
-// of a noun phrase (determiner, pronoun, capitalised word or approved alias
-// token: "who can participants register"); (d) "who"/"which" + one word +
-// auxiliary, the wh-determiner form ("which hall is open").
-function classifyCondition(text: string, range: { start: number; end: number }, nounTokens: Set<string>): ForceExclusion["force"] {
-  const all = tokensOf(text);
-  const before = all.filter((t) => t.end <= range.start);
-  const inRange = all.filter((t) => t.start >= range.start && t.end <= range.end);
-  const sub = inRange[0]?.low ?? "";
-  const rest = inRange.slice(1);
-  const leading = before.every((t) => CONNECTOR_WORDS.has(t.low));
-  if (leading && sub !== "when") return "interrogative";
-  if (sub === "when" && rest[0] && INVERTING_AUX.test(rest[0].low)) return "interrogative";
-  const isAux = (t?: Tok) => !!t && INVERTING_AUX.test(t.low);
-  for (let i = 0; i < rest.length - 1; i++) {
-    if (!isAux(rest[i])) continue;
-    const nx = rest[i + 1];
-    const raw = text.slice(nx.start, nx.end);
-    if (DETERMINER[nx.low] || PRONOUN_SUBJECTS.includes(nx.low) || /^[A-Z]/.test(raw) || nounTokens.has(nx.low)) return "interrogative";
-  }
-  if (sub !== "when" && rest.length >= 2 && !isAux(rest[0]) && isAux(rest[1])) return "interrogative";
-  return "declarative";
+// REDTEAM9 invariant 1, REDTEAM10 allowlist: a report prefix is its own
+// sentence-force unit and is declarative only when parseReportPrefix accepts
+// all of it. Inversion ("Did the club announce", "Can the team confirm") is
+// interrogative; every other prefix the grammar does not cover is unparsed.
+function classifyReportPrefix(text: string, thatIdx: number, policy: Policy): ForceExclusion["force"] {
+  if (parseReportPrefix(text, thatIdx, policy)) return "declarative";
+  const first = tokensOf(text)[0];
+  if (first && first.end <= thatIdx && INVERTING_AUX.test(first.low)) return "interrogative";
+  return "unparsed";
+}
+
+// REDTEAM10: ALLOWLIST condition grammar. A condition range (from its
+// subordinator to the first comma, the first role span after it, or the clause
+// end) is reduced only when the WHOLE range parses as one declarative clause:
+//   when  NP VP          ("when registration is open", "when doors open")
+//   who|which VP         ("who register", "which is the larger room")
+//   NP = [the|a|an|this|our] (OPEN | Name [Name] [Name])
+//   VP = (is|are|was|were) [DET] X [X]       copular complement, X = OPEN or Name
+//      | (can|will) OPEN [PARTICLE]          modal + base verb
+//      | OPEN-s|OPEN-ed [NP | PARTICLE]      finite verb with optional object
+//      | OPEN [PARTICLE]                     base verb, no object
+// OPEN is a lowercase word (letters, hyphens) that is not closed-class
+// (CLOSED_CLASS) and does not end in -ly; Name is a capitalised word or a
+// single capital/digit token after it, also not closed-class. Every token must
+// be consumed. A second wh-word, whether/if/in case/as long as/assuming, an
+// uncertainty adverb, or an auxiliary before the subject cannot fill any slot,
+// so it is unparsed (HOLD). An auxiliary followed by a determiner or Name
+// inside an ordinary copular predicate ("the hall is Hall B") is a complement,
+// not inversion.
+function openWord(t: Tok | undefined, raw: string): boolean {
+  return !!t && /^[a-z][a-z-]*$/.test(raw) && !CLOSED_CLASS.has(t.low) && !/ly$/.test(t.low);
+}
+function nameWord(t: Tok | undefined, raw: string, first: boolean): boolean {
+  if (!t) return false;
+  // a single capital or a number after a name is a name part ("Hall A", "Room 2")
+  if (!first && /^([A-Z]|[0-9]+)$/.test(raw)) return true;
+  if (CLOSED_CLASS.has(t.low) || /ly$/.test(t.low)) return false;
+  return /^[A-Z][a-z]+$/.test(raw);
+}
+export function parseConditionRange(text: string, range: { start: number; end: number }): boolean {
+  const raw = text.slice(range.start, range.end);
+  if (!/^[A-Za-z0-9 -]+$/.test(raw.trimEnd())) return false; // no punctuation inside the range
+  const ts = tokensOf(text).filter((t) => t.start >= range.start && t.end <= range.end);
+  const r = (t: Tok) => text.slice(t.start, t.end);
+  const sub = ts[0]?.low;
+  if (sub !== "when" && sub !== "who" && sub !== "which") return false;
+  const isDet = (t?: Tok) => !!t && ["the", "a", "an", "this", "our"].includes(t.low);
+  const open = (i: number) => openWord(ts[i], ts[i] ? r(ts[i]) : "");
+  // NP from i: every index where an NP starting at i can end
+  // ([DET] OPEN, [DET] OPEN OPEN, [DET] Name [Name] [Name])
+  const np = (i: number): number[] => {
+    if (isDet(ts[i])) i++;
+    // a two-word compound needs its determiner ("the student card"), so a bare
+    // "suppose registration" never reads as a noun phrase
+    if (open(i)) return isDet(ts[i - 1]) && open(i + 1) ? [i + 1, i + 2] : [i + 1];
+    if (!nameWord(ts[i], ts[i] ? r(ts[i]) : "", true)) return [];
+    let j = i + 1;
+    while (j < ts.length && j < i + 3 && nameWord(ts[j], r(ts[j]), false)) j++;
+    return [j];
+  };
+  const particle = (i: number) => i < ts.length && CONDITION_PARTICLES.has(ts[i].low);
+  const vp = (i: number): boolean => {
+    const t = ts[i];
+    if (!t) return false;
+    if (["is", "are", "was", "were"].includes(t.low)) {
+      let j = i + 1;
+      if (isDet(ts[j])) j++;
+      const k0 = j;
+      while (j < ts.length && j < k0 + 2 && (openWord(ts[j], r(ts[j])) || nameWord(ts[j], r(ts[j]), j === k0) || nameWord(ts[j], r(ts[j]), false))) j++;
+      return j > k0 && j === ts.length;
+    }
+    if (t.low === "can" || t.low === "will") {
+      if (!openWord(ts[i + 1], ts[i + 1] ? r(ts[i + 1]) : "")) return false;
+      const j = i + 2;
+      return j === ts.length || (particle(j) && j + 1 === ts.length);
+    }
+    if (!openWord(t, r(t))) return false;
+    const j = i + 1;
+    if (j === ts.length) return true;
+    if (particle(j) && j + 1 === ts.length) return true;
+    if (/(s|ed)$/.test(t.low)) return np(j).includes(ts.length);
+    return false;
+  };
+  if (sub === "when") return np(1).some((i) => vp(i));
+  return vp(1);
+}
+
+// REDTEAM9 invariant 2, REDTEAM10 allowlist: a condition range is classified
+// before it is skipped. A fronted who/which range ("Who can register, entry is
+// free") is a question; otherwise it is declarative only when
+// parseConditionRange accounts for every token, else unparsed (HOLD).
+function classifyCondition(text: string, range: { start: number; end: number }): ForceExclusion["force"] {
+  const before = tokensOf(text).filter((t) => t.end <= range.start);
+  const sub = tokensOf(text).find((t) => t.start >= range.start)?.low ?? "";
+  if (before.every((t) => CONNECTOR_WORDS.has(t.low)) && sub !== "when") return "interrogative";
+  return parseConditionRange(text, range) ? "declarative" : "unparsed";
+}
+
+// The condition range: from the subordinator to the first non-context role
+// span that starts after it ("Participants who register | receive badges"),
+// else to the first comma or the clause end. When the role-bounded range does
+// not parse, the comma/end range is tried (a condition whose words Nova also
+// marked as roles: "The update installs when registration is open"). The
+// returned range is the only text ever consumed as the condition; text after
+// it must be covered by roles like any other clause text. Whichever range is
+// returned, classifyCondition parses it again and nothing unparsed is reduced.
+function conditionRange(text: string, start: number, list: readonly { role: string; span: Span }[]): { start: number; end: number } {
+  const k = text.indexOf(",", start);
+  const trim = (end: number) => { while (end > start && text[end - 1] === " ") end--; return { start, end }; };
+  const whole = trim(k >= 0 ? k : text.length);
+  let end = whole.end;
+  for (const n of list) if (n.role !== "context" && n.span.start > start && n.span.start < end) end = n.span.start;
+  const bounded = trim(end);
+  if (parseConditionRange(text, bounded) || !parseConditionRange(text, whole)) return bounded;
+  return whole;
 }
 
 // Every exclusion candidate of one clause, each with its own classified force.
 function forceExclusions(
   text: string,
   rf: { kind: "assertive" | "block" | null; prefixEnd: number },
-  cond: { start: number } | null,
+  condRange: { start: number; end: number } | null,
   policy: Policy,
 ): ForceExclusion[] {
   const out: ForceExclusion[] = [];
   if (rf.kind === "assertive") {
-    out.push({ kind: "report", start: 0, end: rf.prefixEnd, force: classifyReportPrefix(text, rf.prefixEnd - 4) });
+    out.push({ kind: "report", start: 0, end: rf.prefixEnd, force: classifyReportPrefix(text, rf.prefixEnd - 4, policy) });
   }
-  if (cond) {
-    const k = text.indexOf(",", cond.start);
-    const range = { start: cond.start, end: k < 0 ? text.length : k };
-    const nouns = new Set<string>();
-    for (const key of Object.keys(policy.aliases)) for (const t of tokenize(key)) nouns.add(t);
-    out.push({ kind: "condition", ...range, force: classifyCondition(text, range, nouns) });
+  if (condRange) {
+    out.push({ kind: "condition", ...condRange, force: classifyCondition(text, condRange) });
   }
   return out;
 }
@@ -995,6 +1099,9 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   const rf = reportFrame(text);
   if (rf.kind === "block") return { ...base, kind: "hold", reason: "too_complex" };
   const reportHandled = rf.kind === "assertive";
+  // REDTEAM10: a report frame has exactly one "that"; a second one in the core
+  // would otherwise be skipped as a function word.
+  if (reportHandled && (text.toLowerCase().match(/\bthat\b/g) ?? []).length !== 1) return { ...base, kind: "hold", reason: "too_complex" };
   // Condition subordinate ("when/who/which ..."), unless this is a report frame.
   const cond = reportHandled ? null : extractCondition(text);
   const condHandled = !!cond;
@@ -1030,7 +1137,12 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   // dropped. An auxiliary in subject-inversion position marks the clause
   // interrogative, punctuation or not (RT7-D19, D21, D22).
   // REDTEAM9: report prefix and condition are classified before exclusion.
-  const exclusions = forceExclusions(text, rf, cond, policy);
+  // REDTEAM10: the condition range is bounded by the clause's own role spans,
+  // and only that range is ever consumed as the condition.
+  const condRange = cond ? conditionRange(text, cond.start, sc.list) : null;
+  const condPhrase = condRange ? text.slice(condRange.start, condRange.end).trim().toLowerCase() : null;
+  const exclusions = forceExclusions(text, rf, condRange, policy);
+  if (exclusions.some((x) => x.force === "unparsed")) return { ...base, kind: "hold", reason: "unparsed range" };
   if (invertedAux(text, sc, c.frame, exclusions)) return { ...base, kind: "hold", reason: "question" };
 
   // subject (an implied subject is THIS_EVENT and nothing else)
@@ -1086,7 +1198,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
 
   // consume the report-frame prefix and any condition phrase so they are not leftovers
   if (reportHandled) consumedCues.push(text.slice(0, rf.prefixEnd));
-  if (cond) consumedCues.push(cond.phrase);
+  if (condPhrase) consumedCues.push(condPhrase);
 
   // number / unit via value surface
   let num: string | null = null; // exact rational "n/d"
@@ -1164,12 +1276,15 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   for (const a of [...FUTURE_AUX, ...PAST_AUX]) if (hasWord(text, a)) consumedCues.push(a);
 
   // authority / context scope
-  const authRes = normalizeAuthority(text, sc.list);
+  // REDTEAM10: a parsed report prefix is attribution, not scope: its verb
+  // ("confirmed") is blanked, offsets kept, before authority cues are read.
+  const authText = reportHandled ? " ".repeat(rf.prefixEnd) + text.slice(rf.prefixEnd) : text;
+  const authRes = normalizeAuthority(authText, sc.list);
   if (authRes.hold) return { ...base, subjectKey, kind: "hold", reason: authRes.hold };
   const authority = authRes.tags;
   for (const p of authRes.phrases) consumedCues.push(p);
   // a code-derived condition ("when registration closes") is a compared context
-  const context = [...(roles.context ?? []), ...(cond ? [cond.phrase] : [])]
+  const context = [...(roles.context ?? []), ...(condPhrase ? [condPhrase] : [])]
     .map((x) => x.trim().toLowerCase()).sort();
 
   // Positional coverage: own role spans, typed determiners and link material.

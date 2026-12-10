@@ -178,11 +178,78 @@ export const EVALUATIVE_PREDICATES = ["true", "false", "correct", "wrong", "like
 // Assertive attribution verbs: "<source> confirms/announces that <fact>" asserts
 // the embedded fact. A report frame built only from these (no negation, no denial
 // or hearsay verb) reduces to its embedded fact (REDTEAM C05, C11, C17, C23).
-export const ASSERTIVE_REPORT_VERBS = [
-  "confirm", "confirms", "confirmed", "announce", "announces", "announced",
-  "show", "shows", "showed", "state", "states", "stated", "note", "notes",
-  "noted", "wrote", "writes", "write", "mention", "mentions", "mentioned",
+// REDTEAM10: every assertive verb with its closed inflections, so the report
+// grammar (pipeline.ts parseReportPrefix) can check form against auxiliary and
+// subject number. Order: base, 3sg, past, past participle.
+const REPORT_VERB_LEMMAS: Array<[string, string, string, string]> = [
+  ["confirm", "confirms", "confirmed", "confirmed"],
+  ["announce", "announces", "announced", "announced"],
+  ["state", "states", "stated", "stated"],
+  ["note", "notes", "noted", "noted"],
+  ["mention", "mentions", "mentioned", "mentioned"],
+  ["show", "shows", "showed", "shown"],
+  ["write", "writes", "wrote", "written"],
+  ["verify", "verifies", "verified", "verified"],
+  ["clarify", "clarifies", "clarified", "clarified"],
+  ["declare", "declares", "declared", "declared"],
+  ["document", "documents", "documented", "documented"],
+  ["reiterate", "reiterates", "reiterated", "reiterated"],
 ];
+export type ReportVerbForm = "base" | "s" | "past" | "pp";
+export const REPORT_VERB_FORMS: Record<string, Set<ReportVerbForm>> = {};
+for (const forms of REPORT_VERB_LEMMAS) {
+  (["base", "s", "past", "pp"] as const).forEach((f, i) => {
+    (REPORT_VERB_FORMS[forms[i]] ??= new Set()).add(f);
+  });
+}
+export const ASSERTIVE_REPORT_VERBS = Object.keys(REPORT_VERB_FORMS);
+
+// REDTEAM10: closed reporter nouns (singular -> plural). A report prefix
+// reduces only when its subject is a determiner plus one of these, or a
+// determiner-led approved alias. Bare plurals ("Attendees note", "Friends
+// confirm") are not reporters: without a determiner they read as vocatives.
+export const REPORTER_NOUNS: Record<string, string> = {
+  organiser: "organisers", organizer: "organizers", team: "teams", venue: "venues",
+  speaker: "speakers", host: "hosts", club: "clubs", committee: "committees",
+  sponsor: "sponsors", newsletter: "newsletters", note: "notes", website: "websites",
+  page: "pages", announcement: "announcements", schedule: "schedules", email: "emails",
+};
+export const REPORTER_DETERMINERS = new Set(["the", "this", "our"]);
+// One optional manner/time adverb inside a report prefix. Closed.
+export const REPORT_ADVERBS = new Set(["formally", "officially", "publicly", "already", "also", "again", "recently"]);
+
+// REDTEAM10: closed-class words that may never fill an OPEN slot (noun, verb,
+// adjective) of the condition grammar. An open slot also rejects any -ly word
+// (adverbs: "supposedly", "ostensibly"). This list only narrows what the
+// grammar accepts; the grammar itself is the allowlist.
+export const CLOSED_CLASS = new Set([
+  // wh-words and subordinators
+  "who", "whom", "whose", "which", "what", "when", "where", "why", "how", "whether", "if",
+  "unless", "provided", "providing", "given", "assuming", "supposing", "once", "until", "till",
+  "while", "whereas", "because", "although", "though", "lest", "whenever", "wherever", "whoever",
+  "whatever", "whichever", "as", "case", "so", "than", "that", "since", "after", "before", "even",
+  // prepositions
+  "of", "among", "amongst", "amid", "in", "on", "at", "by", "for", "with", "without", "from", "to",
+  "into", "onto", "about", "between", "per", "via", "over", "under", "during", "within", "across",
+  "through", "against", "like", "except", "besides", "beyond", "despite", "toward", "towards",
+  // determiners, quantifiers, pronouns
+  "the", "a", "an", "this", "that", "these", "those", "our", "your", "their", "its", "my", "his", "her",
+  "each", "every", "all", "some", "most", "no", "any", "both", "either", "neither", "none", "only",
+  "it", "they", "he", "she", "we", "you", "i", "us", "me", "them", "him",
+  "someone", "anyone", "everyone", "nobody", "everybody", "somebody", "anybody", "something",
+  "anything", "nothing", "everything",
+  // auxiliaries, modals, negation
+  "do", "does", "did", "is", "are", "am", "was", "were", "be", "been", "being", "has", "have", "had",
+  "can", "could", "will", "would", "shall", "should", "may", "might", "must", "ought", "not", "never",
+  // uncertainty and focus words without -ly
+  "perhaps", "maybe", "perchance", "mayhaps", "allegedly", "reportedly", "just", "exactly", "even",
+  // hypothetical / attitude verbs: never an open slot inside a condition
+  "suppose", "imagine", "assume", "pretend", "presume", "guess", "wonder", "hope", "hopes",
+  "think", "believe", "expect", "doubt", "ask", "asks", "check", "consider", "say", "says", "said",
+  "and", "or", "but", "nor", "yet", "then", "too", "also", "still", "already", "again",
+]);
+// Closed adverbial particles allowed after a condition verb ("who arrive early").
+export const CONDITION_PARTICLES = new Set(["early", "late", "online", "up", "out"]);
 // Denial / hearsay verbs keep a report frame too_complex (REDTEAM must-HOLD SB3).
 export const HEARSAY_REPORT_VERBS = ["deny", "denied", "denies", "claim", "claims", "claimed", "rumour", "rumoured", "alleged", "alleges", "reportedly", "allegedly", "say", "says", "said", "report", "reports", "reported"];
 
