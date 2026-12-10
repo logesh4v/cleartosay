@@ -389,6 +389,8 @@ function lexGap(raw: string, from: number, to: number, edge: boolean): GapLex {
     if (w) { r.words.push(i - from); i += w[0].length; continue; }
     if (QUESTION_CH.test(ch)) { r.questions.push(i - from); r.terminators.push(i - from); i++; continue; }
     if (ch === "'" || QUOTE_CH.test(ch)) { i++; continue; } // raw-level rawQuoted() HOLDs these
+    // an unchecked box "[ ]" marks an item not done: never decoration
+    if (ch === "[" && sticky(/\[[ \t]*\]/y, i)) return bad();
     if (edge ? EDGE_PUNCT.has(ch) : INNER_PUNCT.has(ch)) { if (ch === "." || ch === "!") r.terminators.push(i - from); i++; continue; }
     return bad();
   }
