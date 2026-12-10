@@ -259,7 +259,7 @@ const CONDITION_VERB_LEMMAS: Array<[string, string, string]> = [
   ["attend", "attends", "attended"],
   ["join", "joins", "joined"],
   ["clear", "clears", "cleared"],
-  ["sell", "sells", "sold"], // only with the particle "out" (parseConditionRange)
+  ["sell", "sells", "sold"], // only with the particle "out" (CONDITION_VERB_SHAPES)
 ];
 export type ConditionVerbForm = "base" | "s" | "past";
 export const CONDITION_VERB_FORMS: Record<string, { lemma: string; forms: Set<ConditionVerbForm> }> = {};
@@ -270,21 +270,90 @@ for (const forms of CONDITION_VERB_LEMMAS) {
 }
 // Copular complements that are a settled state.
 export const CONDITION_STATES = new Set(["open", "closed", "ready", "full", "free", "live", "available", "confirmed", "shown", "over", "complete"]);
-// Condition head nouns with their grammatical number. No quantity nouns
-// (capacity, attendance, quota, stock, cost): a quantity is never opaque.
-export const CONDITION_NOUNS: Record<string, "sg" | "pl"> = {
-  registration: "sg", "check-in": "sg", payment: "sg", entry: "sg", seating: "sg",
-  catering: "sg", lunch: "sg", door: "sg", doors: "pl", divider: "sg", hall: "sg",
-  room: "sg", desk: "sg", card: "sg", meetup: "sg", session: "sg", workshop: "sg",
-  venue: "sg", event: "sg", organiser: "sg", organizer: "sg", organisers: "pl",
-  organizers: "pl", volunteer: "sg", volunteers: "pl", participants: "pl",
-  attendees: "pl", speakers: "pl", students: "pl", members: "pl", tickets: "pl",
+// REDTEAM12: semantic classes of condition nouns. A condition verb accepts a
+// subject or object only from the classes its lemma lists in
+// CONDITION_VERB_SHAPES, so "registration opens lunch" or "the hall registers
+// attendees" is unparsed (HOLD) even though every word is on a closed table.
+export type NounClass = "person" | "organiser" | "place" | "access" | "process" | "payment" | "ticket";
+// Condition head nouns with their grammatical number and class. No quantity
+// nouns (capacity, attendance, quota, stock, cost): a quantity is never opaque.
+export const CONDITION_NOUNS: Record<string, { num: "sg" | "pl"; cls: NounClass }> = {
+  registration: { num: "sg", cls: "access" }, "check-in": { num: "sg", cls: "access" },
+  entry: { num: "sg", cls: "access" }, seating: { num: "sg", cls: "access" },
+  payment: { num: "sg", cls: "payment" },
+  catering: { num: "sg", cls: "process" }, lunch: { num: "sg", cls: "process" },
+  meetup: { num: "sg", cls: "process" }, session: { num: "sg", cls: "process" },
+  workshop: { num: "sg", cls: "process" }, event: { num: "sg", cls: "process" },
+  door: { num: "sg", cls: "place" }, doors: { num: "pl", cls: "place" },
+  divider: { num: "sg", cls: "place" }, hall: { num: "sg", cls: "place" },
+  room: { num: "sg", cls: "place" }, desk: { num: "sg", cls: "place" },
+  venue: { num: "sg", cls: "place" },
+  card: { num: "sg", cls: "ticket" }, tickets: { num: "pl", cls: "ticket" },
+  organiser: { num: "sg", cls: "organiser" }, organizer: { num: "sg", cls: "organiser" },
+  organisers: { num: "pl", cls: "organiser" }, organizers: { num: "pl", cls: "organiser" },
+  volunteer: { num: "sg", cls: "person" }, volunteers: { num: "pl", cls: "person" },
+  participants: { num: "pl", cls: "person" }, attendees: { num: "pl", cls: "person" },
+  speakers: { num: "pl", cls: "person" }, students: { num: "pl", cls: "person" },
+  members: { num: "pl", cls: "person" },
+  // irregular / collective plurals, number from this table only
+  people: { num: "pl", cls: "person" }, children: { num: "pl", cls: "person" },
+  staff: { num: "pl", cls: "person" },
+};
+// Per-lemma argument shapes. A use of a condition verb parses only when one of
+// its lemma's shapes lists the subject class and, for a transitive shape, the
+// object class. obj null = intransitive (no object; an optional closed
+// particle). particle "out" = that particle is required and nothing follows.
+// Any verb-object pair not listed here is unparsed (HOLD); there is no
+// shared object path for all finite verbs.
+export interface VerbShape { subj: ReadonlySet<NounClass>; obj: ReadonlySet<NounClass> | null; particle?: "out" }
+const S = (...c: NounClass[]): ReadonlySet<NounClass> => new Set(c);
+const PEOPLE = S("person", "organiser");
+export const CONDITION_VERB_SHAPES: Record<string, readonly VerbShape[]> = {
+  register: [{ subj: PEOPLE, obj: null }],
+  arrive: [{ subj: PEOPLE, obj: null }],
+  attend: [{ subj: PEOPLE, obj: null }],
+  join: [{ subj: PEOPLE, obj: null }],
+  open: [{ subj: S("place", "access", "process"), obj: null }, { subj: S("organiser"), obj: S("access", "place") }],
+  close: [{ subj: S("place", "access", "process"), obj: null }, { subj: S("organiser"), obj: S("access", "place") }],
+  start: [{ subj: S("access", "process"), obj: null }],
+  begin: [{ subj: S("access", "process"), obj: null }],
+  end: [{ subj: S("access", "process"), obj: null }],
+  finish: [{ subj: S("access", "process"), obj: null }],
+  clear: [{ subj: S("payment"), obj: null }],
+  sell: [{ subj: S("ticket"), obj: null, particle: "out" }],
+};
+// REDTEAM12: closed noun-number table for who/which agreement. The antecedent
+// number comes from this table (or a condition name, always singular) and
+// never from a spelling guess. "ambiguous" (collectives that take either
+// number) and any word not listed make the range unparsed (HOLD).
+export type NounNumber = "sg" | "pl" | "ambiguous";
+export const NOUN_NUMBER: Record<string, NounNumber> = {
+  ...Object.fromEntries(Object.entries(CONDITION_NOUNS).map(([w, n]) => [w, n.num])),
+  class: "sg", classes: "pl", news: "sg", status: "sg", statuses: "pl", bus: "sg", buses: "pl",
+  campus: "sg", pass: "sg", passes: "pl", series: "ambiguous", species: "ambiguous",
+  men: "pl", women: "pl", police: "pl", guest: "sg", guests: "pl", member: "sg",
+  student: "sg", speaker: "sg", participant: "sg", attendee: "sg",
+  information: "sg", equipment: "sg", feedback: "sg", furniture: "sg",
+  faculty: "ambiguous", team: "ambiguous", committee: "ambiguous", audience: "ambiguous",
+  group: "ambiguous", crew: "ambiguous", crowd: "ambiguous", family: "ambiguous",
+  panel: "ambiguous", jury: "ambiguous", data: "ambiguous", media: "ambiguous",
+  workshops: "pl", sessions: "pl", halls: "pl", rooms: "pl", meetups: "pl", events: "pl",
+  venues: "pl", desks: "pl", cards: "pl", ticket: "sg", conference: "sg", conferences: "pl",
 };
 // Closed noun modifiers; a modifier needs a determiner ("the main hall").
 export const CONDITION_MODIFIERS = new Set(["main", "side", "student", "backup", "morning", "afternoon", "evening", "larger", "smaller", "front", "back"]);
 // Closed name heads; a name is HEAD plus one capital letter or digit run
-// ("Hall A", "Room 2"). The id is an identifier, compared exactly, not a quantity.
+// ("Hall A", "Room 2"). The id is an identifier, compared exactly, not a
+// quantity. Each head has its noun class.
 export const CONDITION_NAME_HEADS = new Set(["Hall", "Room", "Track", "Stage", "Gate", "Door", "Lab", "Block"]);
+export const CONDITION_NAME_CLASS: Record<string, NounClass> = {
+  Hall: "place", Room: "place", Stage: "place", Gate: "place", Door: "place", Lab: "place", Block: "place", Track: "process",
+};
+// REDTEAM12: a one-letter Roman numeral is a number, never a name id ("Stage V",
+// "Gate X", "Block I"), so it is rejected before the name-id exception.
+// shortcut: letter ids are any other capital; upgrade to policy-approved exact
+// ids when venues publish them.
+export const ROMAN_LETTER_IDS = new Set(["I", "V", "X", "L", "C", "D", "M"]);
 // Ordinals are quantities too; with number words, digits, units and currency
 // they make a condition range unparsed (pipeline.ts conditionQuantity).
 export const ORDINAL_WORDS = new Set(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "last"]);

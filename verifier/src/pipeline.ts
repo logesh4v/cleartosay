@@ -12,7 +12,9 @@ import {
   HEDGE_LABELS, EVENT_VOCAB, REPORT_VERB_FORMS, COMMUNICATION_VERB_FORMS, REPORTER_NOUNS, REPORTER_DETERMINERS,
   REPORT_ADVERBS, CONDITION_PARTICLES, CONDITION_VERB_FORMS, CONDITION_STATES,
   CONDITION_NOUNS, CONDITION_MODIFIERS, CONDITION_NAME_HEADS, ORDINAL_WORDS,
+  CONDITION_VERB_SHAPES, CONDITION_NAME_CLASS, NOUN_NUMBER, ROMAN_LETTER_IDS,
 } from "./tables.ts";
+import type { NounClass } from "./tables.ts";
 import { parseNumber, parseDate, parseMoney, hasCurrencyMarker, normalizeUrl, isNumberWord } from "./parse.ts";
 import type { DateOrder } from "./parse.ts";
 
@@ -492,14 +494,19 @@ export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "sou
 const WORD_CH = /[\p{L}\p{N}]/u;
 const isWordCh = (c: string | undefined) => !!c && WORD_CH.test(c);
 
-function spanReason(text: string, sp: unknown): string | null {
+// foldAt: the start of the embedded clause after an accepted report prefix
+// ("The committee documented that | the workshop ..."). It is a clause start
+// like the sentence start, so the same first-letter case fold applies there
+// (REDTEAM12 R08/R09). Roles are read from the text slice, so the fold never
+// changes a typed value.
+function spanReason(text: string, sp: unknown, foldAt = -1): string | null {
   if (!sp || typeof sp !== "object") return "role span";
   const { start, end, surface } = sp as Span;
   if (!Number.isInteger(start) || !Number.isInteger(end) || typeof surface !== "string") return "role span";
   if (start < 0 || end > text.length || start >= end) return "role span";
   const slice = text.slice(start, end);
   if (slice !== surface) {
-    const initial = start === text.length - text.trimStart().length;
+    const initial = start === text.length - text.trimStart().length || start === foldAt;
     const foldOk = initial && slice.length === surface.length && slice.slice(1) === surface.slice(1)
       && slice[0].toLowerCase() === surface[0].toLowerCase();
     if (!foldOk) return "role span";
@@ -528,7 +535,7 @@ interface SpanCheck {
 // "<subj> includes <obj>" never does, so "Workshop includes lunch" with no
 // subject span HOLDs.
 export const IMPLIED_SUBJECT_FRAMES = new Set(["F4", "F5", "F10", "F11", "F12"]);
-function checkSpans(text: string, spans: RoleSpans | undefined, frame?: string): SpanCheck {
+function checkSpans(text: string, spans: RoleSpans | undefined, frame?: string, foldAt = -1): SpanCheck {
   const fail = (reason: string): SpanCheck => ({ ok: false, reason, roles: {}, list: [], implied: false, reflexive: false });
   if (!spans || typeof spans !== "object") return fail("role span");
   const list: NamedSpan[] = [];
@@ -548,7 +555,7 @@ function checkSpans(text: string, spans: RoleSpans | undefined, frame?: string):
     if (!Array.isArray(arr) || arr.length === 0) return fail("role span");
     for (const sp of arr) list.push({ role: k, span: sp });
   }
-  for (const n of list) { const r = spanReason(text, n.span); if (r) return fail(r); }
+  for (const n of list) { const r = spanReason(text, n.span, foldAt); if (r) return fail(r); }
   // Pairwise non-overlap over EVERY role span, equal surfaces included. The
   // single sanctioned share: a RECEIVES recipient that is exactly the subject
   // span ("Attendees receive a pack": the subject is the receiver).
@@ -831,6 +838,10 @@ function classifyReportPrefix(text: string, thatIdx: number, policy: Policy): Fo
 //   VP   = COP (STATE | NP)                           copula agrees with subject
 //        | (can|will) VERB-base [PARTICLE]
 //        | VERB-form [PARTICLE | NP]                  form agrees with subject
+// REDTEAM12: a VERB use parses only in a shape its lemma lists in
+// CONDITION_VERB_SHAPES (subject class, object class or none); who/which
+// number comes from NOUN_NUMBER or a name, never from spelling; a one-letter
+// Roman numeral is not a name ID.
 // DET the/a/an/this/our; NOUN CONDITION_NOUNS (with number); MOD
 // CONDITION_MODIFIERS; HEAD CONDITION_NAME_HEADS; ID one capital or a digit
 // run; STATE CONDITION_STATES; VERB CONDITION_VERB_FORMS (settled event
@@ -848,12 +859,24 @@ function conditionQuantity(ts: Tok[], raw: (t: Tok) => string): boolean {
     return isNumberWord(t.low) || ORDINAL_WORDS.has(t.low) || (!!UNITS[t.low] && !CONDITION_NOUNS[t.low]) || hasCurrencyMarker(w);
   });
 }
-function antecedentNumber(text: string, start: number): Num | null {
-  const prev = [...tokensOf(text)].reverse().find((t) => t.end <= start);
+// REDTEAM12: a name id is one capital letter that is not a one-letter Roman
+// numeral, or a digit run.
+function nameId(w: string): boolean {
+  return /^[0-9]+$/.test(w) || (/^[A-Z]$/.test(w) && !ROMAN_LETTER_IDS.has(w));
+}
+// REDTEAM12: the who/which antecedent's number and class, from the closed
+// NOUN_NUMBER table or a condition name (HEAD ID, singular). No spelling
+// guess: an unlisted or ambiguous-number antecedent is null (unparsed, HOLD).
+function antecedent(text: string, start: number): { num: Num; cls: NounClass | null } | null {
+  const before = tokensOf(text).filter((t) => t.end <= start);
+  const prev = before[before.length - 1];
   if (!prev) return null;
-  const n = CONDITION_NOUNS[prev.low];
-  if (n) return n;
-  return /^[a-z]{2,}s$/.test(prev.low) ? "pl" : "sg";
+  const raw = (t: Tok) => text.slice(t.start, t.end);
+  const head = before[before.length - 2];
+  if (head && CONDITION_NAME_HEADS.has(raw(head)) && nameId(raw(prev))) return { num: "sg", cls: CONDITION_NAME_CLASS[raw(head)] };
+  const n = NOUN_NUMBER[prev.low];
+  if (n !== "sg" && n !== "pl") return null;
+  return { num: n, cls: CONDITION_NOUNS[prev.low]?.cls ?? null };
 }
 export function parseConditionRange(text: string, range: { start: number; end: number }): boolean {
   const raw = text.slice(range.start, range.end);
@@ -864,37 +887,43 @@ export function parseConditionRange(text: string, range: { start: number; end: n
   if (sub !== "when" && sub !== "who" && sub !== "which") return false;
   if (conditionQuantity(ts, r)) return false;
   const isDet = (i: number) => !!ts[i] && ts[i].low === r(ts[i]) && ["the", "a", "an", "this", "our"].includes(ts[i].low);
-  const noun = (i: number): Num | undefined => (ts[i] && ts[i].low === r(ts[i]) ? CONDITION_NOUNS[ts[i].low] : undefined);
+  const noun = (i: number) => (ts[i] && ts[i].low === r(ts[i]) && Object.hasOwn(CONDITION_NOUNS, ts[i].low) ? CONDITION_NOUNS[ts[i].low] : undefined);
   const mod = (i: number) => !!ts[i] && ts[i].low === r(ts[i]) && CONDITION_MODIFIERS.has(ts[i].low);
-  // NP from i: every [end, number] an NP starting at i can have
-  const np = (i: number): Array<[number, Num]> => {
-    const out: Array<[number, Num]> = [];
-    if (ts[i] && CONDITION_NAME_HEADS.has(r(ts[i])) && ts[i + 1] && /^([A-Z]|[0-9]+)$/.test(r(ts[i + 1]))) out.push([i + 2, "sg"]);
+  // NP from i: every [end, number, class] an NP starting at i can have
+  const np = (i: number): Array<[number, Num, NounClass]> => {
+    const out: Array<[number, Num, NounClass]> = [];
+    if (ts[i] && CONDITION_NAME_HEADS.has(r(ts[i])) && ts[i + 1] && nameId(r(ts[i + 1]))) out.push([i + 2, "sg", CONDITION_NAME_CLASS[r(ts[i])]]);
     let j = i;
     if (isDet(j)) j++;
     const n0 = noun(j);
-    if (n0) out.push([j + 1, n0]);
-    if (j > i && mod(j)) { const n1 = noun(j + 1); if (n1) out.push([j + 2, n1]); }
+    if (n0) out.push([j + 1, n0.num, n0.cls]);
+    if (j > i && mod(j)) { const n1 = noun(j + 1); if (n1) out.push([j + 2, n1.num, n1.cls]); }
     return out;
   };
   const particle = (i: number) => i < ts.length && CONDITION_PARTICLES.has(ts[i].low);
-  const verb = (i: number) => (ts[i] && ts[i].low === r(ts[i]) ? CONDITION_VERB_FORMS[ts[i].low] : undefined);
-  const vp = (i: number, num: Num): boolean => {
+  const verb = (i: number) => (ts[i] && ts[i].low === r(ts[i]) && Object.hasOwn(CONDITION_VERB_FORMS, ts[i].low) ? CONDITION_VERB_FORMS[ts[i].low] : undefined);
+  const vp = (i: number, num: Num, subj: NounClass | null): boolean => {
     const t = ts[i];
     if (!t) return false;
     const cop: Record<string, Num> = { is: "sg", was: "sg", are: "pl", were: "pl" };
-    if (cop[t.low]) {
+    if (Object.hasOwn(cop, t.low)) {
       if (cop[t.low] !== num) return false;
       const j = i + 1;
       if (j + 1 === ts.length && ts[j].low === r(ts[j]) && CONDITION_STATES.has(ts[j].low)) return true;
       return np(j).some(([e]) => e === ts.length);
     }
-    const tail = (v: { lemma: string }, j: number, objOk: boolean): boolean => {
-      if (v.lemma === "sell") return particle(j) && ts[j].low === "out" && j + 1 === ts.length;
-      if (j === ts.length) return true;
-      if (particle(j) && j + 1 === ts.length) return true;
-      return objOk && np(j).some(([e]) => e === ts.length);
-    };
+    // REDTEAM12: the verb's arguments must match one of its lemma's listed
+    // shapes (CONDITION_VERB_SHAPES). An object is read only for a listed
+    // transitive shape, only on a finite 3sg/past form, and only from the
+    // shape's object classes.
+    const tail = (v: { lemma: string }, j: number, finite: boolean): boolean =>
+      !!subj && (CONDITION_VERB_SHAPES[v.lemma] ?? []).some((s) => {
+        if (!s.subj.has(subj)) return false;
+        if (s.particle === "out") return particle(j) && ts[j].low === "out" && j + 1 === ts.length;
+        if (s.obj === null) return j === ts.length || (particle(j) && j + 1 === ts.length);
+        const obj = s.obj;
+        return finite && np(j).some(([e, , c]) => e === ts.length && obj.has(c));
+      });
     if (t.low === "can" || t.low === "will") {
       const v = verb(i + 1);
       return !!v && v.forms.has("base") && tail(v, i + 2, false);
@@ -903,12 +932,11 @@ export function parseConditionRange(text: string, range: { start: number; end: n
     if (!v) return false;
     const agrees = (v.forms.has("past") && t.low !== v.lemma) || (num === "sg" ? v.forms.has("s") : v.forms.has("base"));
     if (!agrees) return false;
-    // finite 3sg/past may take an object ("the organiser opens registration")
     return tail(v, i + 1, t.low !== v.lemma);
   };
-  if (sub === "when") return np(1).some(([i, num]) => vp(i, num));
-  const ante = antecedentNumber(text, range.start);
-  return !!ante && vp(1, ante);
+  if (sub === "when") return np(1).some(([i, num, cls]) => vp(i, num, cls));
+  const ante = antecedent(text, range.start);
+  return !!ante && vp(1, ante.num, ante.cls);
 }
 
 // REDTEAM9 invariant 2, REDTEAM10 allowlist: a condition range is classified
@@ -1145,7 +1173,8 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (!c.frame) return { ...base, kind: "hold", reason: "no frame" };
 
   // Identity-bearing spans: every role surface is read from this clause's text.
-  const sc = checkSpans(text, c.spans, c.frame);
+  const foldAt = reportHandled ? rf.prefixEnd + (text.slice(rf.prefixEnd).length - text.slice(rf.prefixEnd).trimStart().length) : -1;
+  const sc = checkSpans(text, c.spans, c.frame, foldAt);
   if (!sc.ok) return { ...base, kind: "hold", reason: sc.reason };
   const roles = sc.roles;
   // A question mark inside the clause, outside a URL link span, is interrogative.
