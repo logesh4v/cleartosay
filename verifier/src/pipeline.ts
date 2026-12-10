@@ -6,18 +6,34 @@ import type { Slots, AuthorityTag, Comparator, Tense, Modality } from "./types.t
 import type { ExtractedClause, Extraction } from "./extractor.ts";
 import {
   RELATIONS, UNITS, COMPARATOR_CUES, DATE_COMPARATOR_CUES, NEGATION_CUES,
-  MODALITY_CUES, PAST_AUX, FUTURE_AUX, AUTHORITY_CUES, REPORT_VERBS,
-  EVALUATIVE_PREDICATES, SUBORDINATORS, PRONOUN_SUBJECTS, FRAMING_WORDS,
-  FUNCTION_WORDS,
+  MODALITY_CUES, PAST_AUX, FUTURE_AUX, AUTHORITY_CUES,
+  EVALUATIVE_PREDICATES, SUBORDINATORS, PRONOUN_SUBJECTS, POSSESSIVE_DETERMINERS,
+  FRAMING_WORDS, FUNCTION_WORDS, ASSERTIVE_REPORT_VERBS, HEARSAY_REPORT_VERBS,
+  HEDGE_LABELS, EVENT_VOCAB,
 } from "./tables.ts";
 import { parseNumber, parseDate, parseMoney } from "./parse.ts";
+import type { DateOrder } from "./parse.ts";
 
 export interface Policy {
   // normalized surface -> list of canonical entity ids (length>1 => ambiguous)
   aliases: Record<string, string[]>;
   // canonical ids that are ORG_WIDE (sponsors, products)
   orgWide: string[];
+  // numeric-date order ("03/04/2027"); default day-first (DMY)
+  dateOrder?: DateOrder;
 }
+
+// Single-word verbs recognised by the relation table, so a leftover verb whose
+// lemma differs from Nova's ("covers" vs proposed "cover") is still consumed.
+const RELATION_WORDS = new Set<string>();
+for (const r of RELATIONS) {
+  for (const v of [...r.synonyms, ...(r.converseSynonyms ?? [])]) {
+    if (!v.includes(" ")) RELATION_WORDS.add(v);
+  }
+}
+
+// Subordinators that introduce a compared condition rather than a hard HOLD.
+const CONDITION_SUBORDINATORS = ["when", "who", "which"];
 
 const GENERIC_EVENT_NOUNS = [
   "the event", "this event", "the meetup", "our meetup", "the session",
@@ -38,6 +54,8 @@ export interface TypedClause {
   reason?: string;
   slots?: Slots;
   sourceFactHint?: string;
+  dependent?: boolean; // part of a coordinate structure: cannot back an independent claim
+  hedge?: boolean; // carries an uncertainty label ("unconfirmed")
 }
 
 function tokenize(text: string): string[] {
@@ -56,8 +74,12 @@ function hasWord(text: string, w: string): boolean {
 function countNegation(text: string): number {
   let n = 0;
   const low = text.toLowerCase();
+  // "no longer" is one negation, not two: the bare "no" inside it must not also
+  // count, or a correcting source becomes a false double negation (REDTEAM A42).
+  const hasNoLonger = /\bno longer\b/.test(low);
   for (const cue of NEGATION_CUES) {
     if (cue === "n't") { if (/n't\b/.test(low)) n++; continue; }
+    if (cue === "no" && hasNoLonger) continue; // counted via "no longer"
     if (hasWord(low, cue)) n++;
   }
   return n;
@@ -120,6 +142,9 @@ interface SubjectRes {
 }
 function resolveSubject(raw: string, policy: Policy): SubjectRes {
   let s = raw.trim().toLowerCase();
+  // a subject led by a possessive pronoun has an unresolved referent ("its doors")
+  const firstWord = s.split(/\s+/)[0];
+  if (POSSESSIVE_DETERMINERS.includes(firstWord)) return { pronoun: true };
   if (GENERIC_EVENT_NOUNS.some((g) => s === g || s.includes(g))) return { canonical: "THIS_EVENT" };
   const stripped = s.replace(/^(the|a|an|our|this)\s+/, "");
   if (PRONOUN_SUBJECTS.includes(stripped) || PRONOUN_SUBJECTS.includes(s)) return { pronoun: true };
@@ -142,16 +167,15 @@ function normalizeAuthority(text: string, roles: NonNullable<ExtractedClause["ro
     phrases.push(cue.phrase);
     let target = cue.defaultTarget ?? "self";
     if (cue.tag === "ONLY") {
-      // target by position: "only" before the value => number; before subject => subject
+      // "only Hall B ..." restricts the subject; "only 80", "80 seats only"
+      // restrict the quantity; "only for X" restricts the context (REDTEAM A37).
       const idxOnly = low.indexOf("only");
       const subj = (roles.subject ?? "").toLowerCase();
-      const val = (roles.value ?? "").toLowerCase();
       const ctx = (roles.context ?? []).join(" ").toLowerCase();
       const idxSubj = subj ? low.indexOf(subj) : -1;
-      const idxVal = val ? low.indexOf(val) : -1;
       if (ctx && low.indexOf("only for") >= 0) target = "context";
-      else if (idxVal >= 0 && idxOnly < idxVal && (idxSubj < 0 || idxOnly > idxSubj)) target = "number";
-      else target = "subject";
+      else if (idxSubj >= 0 && idxOnly < idxSubj) target = "subject";
+      else target = "number";
     }
     tags.push({ tag: cue.tag, target });
   }
@@ -183,10 +207,16 @@ function frameOrderOk(frame: string | undefined, text: string, roles: NonNullabl
   return true;
 }
 
-function tooComplex(text: string): boolean {
+// Hard subordinators always fail closed. "that" (report frame) and when/who/which
+// (condition) are handled separately and excluded here.
+const HARD_SUBORDINATORS = SUBORDINATORS.filter((w) => !["when", "who", "which", "that"].includes(w));
+
+function tooComplex(text: string, opts: { reportHandled?: boolean; condHandled?: boolean } = {}): boolean {
   const low = text.toLowerCase();
-  if (SUBORDINATORS.some((w) => hasWord(low, w))) return true;
-  if (REPORT_VERBS.some((w) => hasWord(low, w))) return true;
+  if (HARD_SUBORDINATORS.some((w) => hasWord(low, w))) return true;
+  if (!opts.reportHandled && hasWord(low, "that")) return true;
+  if (!opts.condHandled && CONDITION_SUBORDINATORS.some((w) => hasWord(low, w))) return true;
+  if (!opts.reportHandled && HEARSAY_REPORT_VERBS.some((w) => hasWord(low, w))) return true;
   if (EVALUATIVE_PREDICATES.some((w) => hasWord(low, w))) return true;
   return false;
 }
@@ -196,6 +226,40 @@ function isFraming(text: string): boolean {
   if (toks.length === 0) return false;
   if (/\d/.test(text)) return false;
   return toks.every((t) => FRAMING_WORDS.has(t));
+}
+
+function isHedge(text: string): boolean {
+  const low = text.toLowerCase();
+  return HEDGE_LABELS.some((h) => hasWord(low, h));
+}
+
+// A report frame: "<reporter> <verb> that <fact>". Returns how to treat it.
+// "assertive" => strip the "... that" prefix and type the embedded fact.
+// "block" => a denial/hearsay/negated/evaluative attribution stays HOLD.
+function reportFrame(text: string): { kind: "assertive" | "block" | null; prefixEnd: number } {
+  const low = text.toLowerCase();
+  const thatIdx = low.search(/\bthat\b/);
+  if (thatIdx < 0) return { kind: null, prefixEnd: -1 };
+  const prefix = low.slice(0, thatIdx);
+  const hasHearsay = HEARSAY_REPORT_VERBS.some((v) => hasWord(prefix, v));
+  const hasEval = EVALUATIVE_PREDICATES.some((v) => hasWord(prefix, v));
+  const hasNeg = countNegation(prefix) > 0;
+  const hasAssertive = ASSERTIVE_REPORT_VERBS.some((v) => hasWord(prefix, v));
+  if (hasHearsay || hasEval || hasNeg) return { kind: "block", prefixEnd: thatIdx + 4 };
+  if (hasAssertive) return { kind: "assertive", prefixEnd: thatIdx + 4 };
+  return { kind: null, prefixEnd: -1 };
+}
+
+// A "when / who / which" subordinate becomes a compared condition phrase rather
+// than a hard HOLD: identical conditions on both sides match, a condition on only
+// one side mismatches (REDTEAM C06/C12/C24 clear; SB4/SB5 hold).
+function extractCondition(text: string): { phrase: string; start: number } | null {
+  const low = text.toLowerCase();
+  for (const w of CONDITION_SUBORDINATORS) {
+    const m = low.search(new RegExp(`\\b${w}\\b`));
+    if (m >= 0) return { phrase: low.slice(m).trim(), start: m };
+  }
+  return null;
 }
 
 // leftover-word and unknown-word check over a fact clause.
@@ -236,11 +300,12 @@ function leftoverCheck(
     for (const raw of surf.split(/\s+/).filter(Boolean)) {
       const w = raw.replace(/[.,;:!?()"]/g, "");
       if (!w) continue;
+      const lower = w.toLowerCase();
+      if (entityTokens.has(lower)) continue; // an approved alias token (e.g. TypeScript)
       if (/[a-z][A-Z]/.test(w)) return { ok: false, reason: "unknown word" }; // camelCase brand (eBay)
       if (/^[A-Z]{2,4}$/.test(w)) continue; // short acronym (GPU)
       if (!/^[A-Z]/.test(w)) continue; // lowercase word: leftover rule carries it
-      const lower = w.toLowerCase();
-      const allowed = w === firstWord || entityTokens.has(lower) || isMonthOrWeekday(lower) || FUNCTION_WORDS.has(lower);
+      const allowed = w === firstWord || isMonthOrWeekday(lower) || FUNCTION_WORDS.has(lower) || EVENT_VOCAB.has(lower);
       if (!allowed) return { ok: false, reason: "unknown word" };
     }
   }
@@ -250,8 +315,9 @@ function leftoverCheck(
     if (consumed.has(t)) continue;
     if (FUNCTION_WORDS.has(t)) continue;
     if (FRAMING_WORDS.has(t)) continue; // greeting / CTA words carry no claim
-    if (/^\d+$/.test(t)) continue; // numerals handled by value parse
-    leftovers.push(t);
+    if (EVENT_VOCAB.has(t)) continue; // ordinary event-post nouns carry no claim
+    if (RELATION_WORDS.has(t)) continue; // a relation verb (lemma may differ from Nova's)
+    leftovers.push(t); // a numeral a value span did not cover is NOT discarded (REDTEAM A05/A06)
   }
   if (leftovers.length > 0) return { ok: false, reason: `unparsed words: ${leftovers[0]}` };
   return { ok: true };
@@ -263,13 +329,27 @@ function isMonthOrWeekday(w: string): boolean {
 
 // Type one clause. isSource controls unreduced-vs-hold wording only.
 export function typeClause(c: ExtractedClause, eventId: string, policy: Policy): TypedClause {
-  const base = { clauseId: c.clauseId, sentenceId: c.sentenceId, text: c.text, connector: c.connector ?? null, sourceFactHint: c.sourceFactHint };
+  const base = { clauseId: c.clauseId, sentenceId: c.sentenceId, text: c.text, connector: c.connector ?? null, sourceFactHint: c.sourceFactHint, hedge: isHedge(c.text) };
   const text = c.text;
 
   if (isFraming(text)) return { ...base, kind: "framing" };
-  if (tooComplex(text)) return { ...base, kind: "hold", reason: "too_complex" };
 
-  const neg = countNegation(text);
+  // Quotation is not the author's or source's own assertion (REDTEAM A33-A35).
+  if (/["\u201c\u201d]/.test(text)) return { ...base, kind: "hold", reason: "quotation" };
+
+  // Report frame: "<reporter> confirms/announced ... that <fact>".
+  const rf = reportFrame(text);
+  if (rf.kind === "block") return { ...base, kind: "hold", reason: "too_complex" };
+  const reportHandled = rf.kind === "assertive";
+  // Condition subordinate ("when/who/which ..."), unless this is a report frame.
+  const cond = reportHandled ? null : extractCondition(text);
+  const condHandled = !!cond;
+
+  if (tooComplex(text, { reportHandled, condHandled })) return { ...base, kind: "hold", reason: "too_complex" };
+
+  // Count negation on the asserted core only (a report prefix is stripped).
+  const coreForNeg = reportHandled ? text.slice(rf.prefixEnd) : text;
+  const neg = countNegation(coreForNeg);
   if (neg >= 2) return { ...base, kind: "hold", reason: "double negation" };
 
   const roles = c.roles ?? {};
@@ -312,6 +392,11 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (!frameOrderOk(c.frame, text, roles)) return { ...base, kind: "hold", reason: "slot subject" };
 
   const consumedCues: string[] = [];
+  const lowText = text.toLowerCase();
+
+  // consume the report-frame prefix and any condition phrase so they are not leftovers
+  if (reportHandled) consumedCues.push(text.slice(0, rf.prefixEnd));
+  if (cond) consumedCues.push(cond.phrase);
 
   // number / unit via value surface
   let num: number | null = null;
@@ -323,14 +408,19 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
       num = money.value;
       unit = money.unit;
     } else {
-      // separate the unit word(s) from the numeric portion
-      const toks = tokenize(roles.value);
-      for (const w of toks) {
-        if (UNITS[w]) { unit = UNITS[w]; break; }
+      // split off the unit word(s), preserving decimal and comma structure in the
+      // numeric portion (destroying "." turned 1.5 into 15 - REDTEAM A08).
+      const vtoks = roles.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const numWords: string[] = [];
+      for (const w of vtoks) {
+        const bare = w.replace(/[.,;:!?()"]+$/, "");
+        if (UNITS[w] || UNITS[bare]) unit = UNITS[w] ?? UNITS[bare];
+        else numWords.push(w);
       }
-      const numText = toks.filter((t) => !UNITS[t]).join(" ").replace(/\+$/, "");
+      const numText = numWords.join(" ").replace(/\+$/, "");
       const np = parseNumber(numText);
       if (np.relative) return { ...base, kind: "hold", reason: "relative number" };
+      if (np.malformed) return { ...base, kind: "hold", reason: "malformed number" };
       num = np.value;
       if (num !== null && unit === null) unit = "NONE";
     }
@@ -339,8 +429,9 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   // date
   let date = null as Slots["date"];
   if (roles.date) {
-    const dp = parseDate(roles.date);
+    const dp = parseDate(roles.date, policy.dateOrder ?? "DMY");
     if (dp.relative) return { ...base, kind: "hold", reason: "relative date" };
+    if (dp.invalid) return { ...base, kind: "hold", reason: "invalid date" };
     if (dp.weekdayMismatch) return { ...base, kind: "hold", reason: "weekday mismatch" };
     date = dp.date;
   }
@@ -373,7 +464,9 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   const authRes = normalizeAuthority(text, roles);
   const authority = authRes.tags;
   for (const p of authRes.phrases) consumedCues.push(p);
-  const context = (roles.context ?? []).map((x) => x.trim().toLowerCase()).sort();
+  // a code-derived condition ("when registration closes") is a compared context
+  const context = [...(roles.context ?? []), ...(cond ? [cond.phrase] : [])]
+    .map((x) => x.trim().toLowerCase()).sort();
 
   // leftover + unknown-word check
   const lo = leftoverCheck(text, roles, relVerb, consumedCues, policy);
@@ -389,9 +482,12 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   }
   // F9 status: authority carries FREE/OPEN/etc; object cleared
   if (relationId === "STATUS" && roles.status) object = null;
-  // F10 enumeration: fold the item set into one normalized object
+  // F10 enumeration: fold the item set into one normalized object, keeping the
+  // conjunction/disjunction operator so "Kiro or Bedrock" != "Kiro and Bedrock"
+  // (REDTEAM A28, A31).
   if (relationId === "TOPIC" && roles.topics) {
-    object = roles.topics.map((t) => t.trim().toLowerCase()).sort().join("|");
+    const op = /\bor\b/.test(lowText) ? "OR" : "AND";
+    object = op + ":" + roles.topics.map((t) => t.trim().toLowerCase()).sort().join("|");
   }
 
   const slots: Slots = {
@@ -414,7 +510,26 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   return { ...base, kind: "fact", slots };
 }
 
-// Apply the coordinate-taint rule across a sentence's clauses.
+// Two fact siblings correct each other when they assert different values of the
+// same subject+relation ("Hall B has 120 seats; it now has 80").
+function correctsSame(a: TypedClause, b: TypedClause): boolean {
+  if (!a.slots || !b.slots) return false;
+  const x = a.slots, y = b.slots;
+  if (x.subject !== y.subject || x.relation !== y.relation) return false;
+  if ((x.number ?? null) !== (y.number ?? null)) return true;
+  if ((x.object ?? null) !== (y.object ?? null)) return true;
+  if (!!x.negation !== !!y.negation) return true;
+  const sa = (x.authority ?? []).map((t) => `${t.tag}:${t.target}`).sort().join(",");
+  const sb = (y.authority ?? []).map((t) => `${t.tag}:${t.target}`).sort().join(",");
+  if (sa !== sb) return true;
+  return false;
+}
+
+// Clause-level dependency (replaces the blanket coordinate taint). A fact clause
+// is DEPENDENT - it cannot back an independent claim - when a sibling in the same
+// sentence is unreduced, a hedge label, joined by a contrast/disjunction (but/or),
+// or corrects the same fact. Plain ";"/"-" lists of compatible facts are NOT
+// dependent, so ordinary mixed prose types (brief pt 5; REDTEAM C01-C22).
 export function applyTaint(clauses: TypedClause[]): TypedClause[] {
   const bySentence = new Map<string, TypedClause[]>();
   for (const c of clauses) {
@@ -422,20 +537,22 @@ export function applyTaint(clauses: TypedClause[]): TypedClause[] {
     arr.push(c);
     bySentence.set(c.sentenceId, arr);
   }
-  const COORD = new Set([";", ":", "-", "but", "or"]);
-  const tainted = new Set<string>();
+  const dependent = new Set<string>();
   for (const arr of bySentence.values()) {
     if (arr.length < 2) continue;
-    // A sentence split by any coordinate connector (; : - but or) has no clause
-    // that independently asserts its fact (brief rule c; fail closed). Adjunct
-    // splits (connector null) are untouched.
-    const coordinated = arr.some((c) => c.connector && COORD.has(c.connector));
-    if (!coordinated) continue;
-    for (const c of arr) if (c.kind === "fact") tainted.add(c.clauseId);
+    const hasUnreduced = arr.some((c) => c.kind === "hold");
+    const hasHedge = arr.some((c) => c.hedge);
+    const facts = arr.filter((c) => c.kind === "fact");
+    for (const f of facts) {
+      let dep = false;
+      if (f.connector === "but" || f.connector === "or") dep = true;
+      if (arr.some((s) => s.clauseId !== f.clauseId && (s.connector === "but" || s.connector === "or"))) dep = true;
+      if (hasUnreduced || hasHedge) dep = true;
+      if (facts.some((s) => s.clauseId !== f.clauseId && correctsSame(s, f))) dep = true;
+      if (dep) dependent.add(f.clauseId);
+    }
   }
-  return clauses.map((c) =>
-    tainted.has(c.clauseId) ? { ...c, kind: "hold", reason: "tainted: coordinate sibling corrects or does not assert the fact" } : c,
-  );
+  return clauses.map((c) => (dependent.has(c.clauseId) ? { ...c, dependent: true } : c));
 }
 
 export function typeExtraction(ex: Extraction, eventId: string, policy: Policy): TypedClause[] {

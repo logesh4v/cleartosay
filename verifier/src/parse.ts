@@ -25,17 +25,26 @@ const RELATIVE_WORDS = new Set([
 export interface NumberParse {
   value: number | null;
   relative: boolean;
+  malformed?: boolean; // a number-shaped token with invalid structure (bad comma grouping)
 }
 
 // Parse a number from a surface string: digits (with , grouping) or number words.
 // "a dozen" => 12, "half dozen" => 6. Relative words => relative:true, value null.
+// Invalid comma grouping ("8,0") => malformed:true (never silently normalised).
 export function parseNumber(surface: string): NumberParse {
   const s = surface.trim().toLowerCase();
   if (!s) return { value: null, relative: false };
 
-  // plain digits with optional comma/space grouping
-  const digits = s.replace(/[,\s]/g, "");
-  if (/^\d+(\.\d+)?$/.test(digits)) return { value: Number(digits), relative: false };
+  // A comma-bearing token must be valid thousands grouping: 1-3 digits then
+  // groups of exactly 3. "8,0" is a malformed number, not 80 (REDTEAM A50).
+  if (/,/.test(s) && /\d/.test(s)) {
+    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return { value: Number(s.replace(/,/g, "")), relative: false };
+    return { value: null, relative: false, malformed: true };
+  }
+
+  // plain digits or decimal (decimals preserved; "1.5" stays 1.5, never 15)
+  const spaceless = s.replace(/\s/g, "");
+  if (/^\d+(\.\d+)?$/.test(spaceless)) return { value: Number(spaceless), relative: false };
 
   const words = s.split(/[\s-]+/).filter(Boolean);
   if (words.some((w) => RELATIVE_WORDS.has(w))) return { value: null, relative: true };
@@ -88,42 +97,79 @@ export interface DateParse {
   date: DatePart | null;
   weekdayMismatch: boolean; // stated weekday disagrees with the full date
   relative: boolean; // "next Friday", "tomorrow" => HOLD
+  invalid: boolean; // impossible calendar date or clock time => HOLD
 }
 
 const RELATIVE_DATE = /\b(next|last|tomorrow|yesterday|today)\b/;
+// Recognised time-zone labels. A stated zone is a compared slot (REDTEAM A13, A20).
+const TZ = /\b(ist|utc|gmt|bst|pst|pdt|est|edt|cst|cdt|mst|mdt|cet|cest|jst|aest)\b/;
+
+function daysInMonth(year: number, month: number): number {
+  const lengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month === 2 && (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0))) return 29;
+  return lengths[month - 1] ?? 31;
+}
+
+// Numeric-date order for "dd/mm/yyyy" vs "mm/dd/yyyy". Fixed per team setting;
+// the default is day-first (DMY) to match the written "13 March 2027" style.
+export type DateOrder = "DMY" | "MDY";
 
 // Parse a date/time surface. Handles "13 March 2027", "March 13, 2027",
-// "Friday 13 March 2027", "13 March 2027, 9:30", "6 PM", "18:00", "6 PM onwards".
-export function parseDate(surface: string): DateParse {
+// "Friday 13 March 2027", "13 March 2027, 9:30", "6 PM", "18:00", "6 PM IST",
+// ISO "2027-03-13", numeric "03/04/2027", seconds "09:30:59", day ranges
+// "13-14 March 2027". Impossible calendar/clock values => invalid (HOLD).
+export function parseDate(surface: string, order: DateOrder = "DMY"): DateParse {
   const raw = surface.trim();
   const s = raw.toLowerCase();
-  if (!s) return { date: null, weekdayMismatch: false, relative: false };
-  if (RELATIVE_DATE.test(s)) return { date: null, weekdayMismatch: false, relative: true };
+  const none = { date: null, weekdayMismatch: false, relative: false, invalid: false };
+  if (!s) return none;
+  if (RELATIVE_DATE.test(s)) return { ...none, relative: true };
 
   const d: DatePart = {};
   let statedWeekday: number | undefined;
+  let hasMonthWord = false;
 
-  // weekday word
-  for (const [w, n] of Object.entries(WEEKDAYS)) {
-    if (new RegExp(`\\b${w}\\b`).test(s)) { statedWeekday = n; d.weekday = n; }
+  // ISO yyyy-mm-dd (parse first so its hyphens are not read as a day range)
+  const iso = s.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+  // numeric d/m/y or m/d/y
+  const slash = s.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/);
+  if (iso) {
+    d.year = Number(iso[1]); d.month = Number(iso[2]); d.day = Number(iso[3]);
+  } else if (slash) {
+    const a = Number(slash[1]), b = Number(slash[2]);
+    d.day = order === "DMY" ? a : b;
+    d.month = order === "DMY" ? b : a;
+    let y = Number(slash[3]);
+    d.year = y < 100 ? 2000 + y : y;
+  } else {
+    // weekday word
+    for (const [w, n] of Object.entries(WEEKDAYS)) {
+      if (new RegExp(`\\b${w}\\b`).test(s)) { statedWeekday = n; d.weekday = n; }
+    }
+    // month word
+    let month: number | undefined;
+    for (const [w, n] of Object.entries(MONTHS)) {
+      if (w === "may" && !/\bmay\b/.test(s)) continue;
+      if (new RegExp(`\\b${w}\\b`).test(s)) { month = n; break; }
+    }
+    if (month) { d.month = month; hasMonthWord = true; }
+    const year = s.match(/\b(19|20)\d{2}\b/);
+    if (year) d.year = Number(year[0]);
+    // day range "13-14" (only when a month word anchors it as a date)
+    const dayRange = hasMonthWord ? s.match(/\b(\d{1,2})\s*-\s*(\d{1,2})\b/) : null;
+    if (dayRange) {
+      d.day = Number(dayRange[1]); d.dayHigh = Number(dayRange[2]);
+    } else {
+      const dayMatch = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/);
+      if (dayMatch) d.day = Number(dayMatch[1]);
+    }
   }
 
-  // month word + day + year, both orders
-  let month: number | undefined;
-  for (const [w, n] of Object.entries(MONTHS)) {
-    if (w === "may" && !/\bmay\b/.test(s)) continue;
-    if (new RegExp(`\\b${w}\\b`).test(s)) { month = n; break; }
-  }
-  if (month) d.month = month;
-  const year = s.match(/\b(19|20)\d{2}\b/);
-  if (year) d.year = Number(year[0]);
-  // day: a 1-2 digit number not equal to the year
-  const dayMatch = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/);
-  if (dayMatch) d.day = Number(dayMatch[1]);
-
-  // time: "9:30", "18:00", "6 pm", "6pm"
+  // time: seconds "09:30:59", "9:30", "18:00", "6 pm"
+  const hms = s.match(/\b(\d{1,2}):(\d{2}):(\d{2})\b/);
   const hm = s.match(/\b(\d{1,2}):(\d{2})\b/);
-  if (hm) { d.hour = Number(hm[1]); d.minute = Number(hm[2]); }
+  if (hms) { d.hour = Number(hms[1]); d.minute = Number(hms[2]); d.second = Number(hms[3]); }
+  else if (hm) { d.hour = Number(hm[1]); d.minute = Number(hm[2]); }
   const ampm = s.match(/\b(\d{1,2})\s*(am|pm)\b/);
   if (ampm) {
     let h = Number(ampm[1]) % 12;
@@ -131,8 +177,21 @@ export function parseDate(surface: string): DateParse {
     d.hour = h;
     if (d.minute === undefined) d.minute = 0;
     // a bare "6 PM" day digit is a time, not a day-of-month
-    if (d.day === Number(ampm[1]) && month === undefined && year === undefined) delete d.day;
+    if (d.day === Number(ampm[1]) && !hasMonthWord && d.year === undefined) delete d.day;
   }
+  const tz = s.match(TZ);
+  if (tz) d.tz = tz[1].toUpperCase();
+
+  // calendar / clock validity
+  let invalid = false;
+  if (d.month !== undefined && (d.month < 1 || d.month > 12)) invalid = true;
+  if (d.day !== undefined) {
+    const maxDay = daysInMonth(d.year ?? 2000, d.month ?? 1);
+    if (d.day < 1 || d.day > maxDay) invalid = true;
+  }
+  if (d.hour !== undefined && (d.hour < 0 || d.hour > 23)) invalid = true;
+  if (d.minute !== undefined && (d.minute < 0 || d.minute > 59)) invalid = true;
+  if (d.second !== undefined && (d.second < 0 || d.second > 59)) invalid = true;
 
   let weekdayMismatch = false;
   if (statedWeekday !== undefined && d.year && d.month && d.day) {
@@ -140,7 +199,7 @@ export function parseDate(surface: string): DateParse {
   }
 
   const has = d.year || d.month || d.day || d.hour !== undefined || d.weekday !== undefined;
-  return { date: has ? d : null, weekdayMismatch, relative: false };
+  return { date: has ? d : null, weekdayMismatch, relative: false, invalid };
 }
 
 export interface MoneyParse {
@@ -148,15 +207,19 @@ export interface MoneyParse {
   unit: string | null;
 }
 
-// "Rs 500", "INR 500", "₹500", "$500", "USD 500" => value + unit id.
+// "Rs 500", "INR 500", "₹500", "$500", "USD 500", "500 Canadian dollars", "A$500"
+// => value + currency id. A currency qualifier (Canadian/Australian/A$/C$) is
+// honoured, so CAD/AUD never normalise to USD (REDTEAM A09, A10).
 export function parseMoney(surface: string): MoneyParse {
   const s = surface.trim().toLowerCase();
   const num = s.match(/[\d,]+(\.\d+)?/);
   if (!num) return { value: null, unit: null };
   const value = Number(num[0].replace(/,/g, ""));
   let unit: string | null = null;
-  if (/\b(rs|inr|rupees?)\b|₹/.test(s)) unit = "INR";
-  else if (/\b(usd|dollars?)\b|\$/.test(s)) unit = "USD";
+  if (/\bcanadian\b|\bcad\b|c\$|ca\$/.test(s)) unit = "CAD";
+  else if (/\baustralian\b|\baud\b|a\$|au\$/.test(s)) unit = "AUD";
+  else if (/\b(rs|inr|rupees?)\b|₹/.test(s)) unit = "INR";
+  else if (/\b(usd|us dollars?)\b|us\$|\bdollars?\b|\$/.test(s)) unit = "USD";
   return { value, unit };
 }
 

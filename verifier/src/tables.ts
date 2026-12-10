@@ -157,13 +157,49 @@ export const AUTHORITY_CUES: { phrase: string; tag: string; defaultTarget?: stri
 export const REPORT_VERBS = ["say", "says", "said", "report", "reports", "reported", "deny", "denied", "denies", "claim", "claims", "claimed", "rumour", "rumoured", "alleged", "alleges"];
 export const EVALUATIVE_PREDICATES = ["true", "false", "correct", "wrong", "likely", "unlikely"];
 
+// Assertive attribution verbs: "<source> confirms/announces that <fact>" asserts
+// the embedded fact. A report frame built only from these (no negation, no denial
+// or hearsay verb) reduces to its embedded fact (REDTEAM C05, C11, C17, C23).
+export const ASSERTIVE_REPORT_VERBS = [
+  "confirm", "confirms", "confirmed", "announce", "announces", "announced",
+  "show", "shows", "showed", "state", "states", "stated", "note", "notes",
+  "noted", "wrote", "writes", "write", "mention", "mentions", "mentioned",
+];
+// Denial / hearsay verbs keep a report frame too_complex (REDTEAM must-HOLD SB3).
+export const HEARSAY_REPORT_VERBS = ["deny", "denied", "denies", "claim", "claims", "claimed", "rumour", "rumoured", "alleged", "alleges", "reportedly", "allegedly", "say", "says", "said", "report", "reports", "reported"];
+
+// Uncertainty labels: a sibling carrying one of these marks the whole sentence as
+// not independently asserted (REDTEAM adversarial A25, A26).
+export const HEDGE_LABELS = ["unconfirmed", "tentative", "tentatively", "rumoured", "to be confirmed", "tbc", "tbd", "proposed", "draft", "unofficial", "provisional"];
+
+// Ordinary event-post vocabulary. These content words carry no claim on their own,
+// so the leftover-word rule skips them and plain community/college/release prose
+// types instead of HOLDing on an "unparsed word" (REDTEAM realistic corpus, pt 5).
+export const EVENT_VOCAB = new Set([
+  "meetup", "meetups", "meets", "meet", "meeting", "use", "uses", "using",
+  "read", "reads", "reading", "community", "college", "club", "clubs", "workshop",
+  "workshops", "choose", "newsletter", "newsletters", "notes", "note", "organiser",
+  "organizer", "organisers", "organizers", "update", "updates", "installs",
+  "install", "webinar", "webinars", "snacks", "becomes", "become", "card", "cards",
+  "members", "member", "guests", "guest", "students", "student", "release",
+  "releases", "session", "sessions", "rescheduled", "reschedule", "moved", "move",
+  "moves", "relocated", "relocate", "postponed", "postpone", "previously", "now",
+  "still", "online", "ends", "end", "shown", "installs", "doors",
+  "ticket", "tickets",
+]);
+
 // Subordinators that make a sentence too_complex. "as" (role marker), "until"/
 // "till" (date comparator), "while"/"whereas" (coordinate cut) are deliberately
 // EXCLUDED here - see VERIFIER-RULES.md reconciliation.
 export const SUBORDINATORS = ["if", "unless", "because", "although", "though", "which", "who", "that", "when", "provided", "whenever"];
 
 // Pronoun subjects => HOLD pronoun subject (except implicit THIS_EVENT).
-export const PRONOUN_SUBJECTS = ["it", "they", "this", "these", "those", "he", "she"];
+// First/second person included: "we/you/i host 80 people" has no resolvable
+// subject entity (REDTEAM A21-A23).
+export const PRONOUN_SUBJECTS = ["it", "they", "this", "these", "those", "he", "she", "we", "you", "i", "us", "me"];
+// Possessive determiners that leave the subject referent unresolved ("its doors",
+// REDTEAM A24). "our"/"this"/"the" are stripped as plain determiners, not these.
+export const POSSESSIVE_DETERMINERS = ["its", "their", "his", "her", "your", "my"];
 
 // Framing vocabulary (closed). A clause made only of these is not a fact.
 export const FRAMING_WORDS = new Set([
@@ -173,6 +209,8 @@ export const FRAMING_WORDS = new Set([
   "do", "not", "miss", "out", "don't", "bring", "a", "friend", "the", "event",
   "now", "soon", "hi", "hello", "everybody", "folks", "happy", "glad", "super",
   "grab", "spot", "mark", "calendars", "calendar", "save", "date", "rsvp",
+  // title/label vocabulary so "Community meetup", "Release notes" read as framing
+  "community", "meetup", "release", "notes", "read", "releases",
 ]);
 
 // Closed function-word list. Tense auxiliaries and modals are NOT here.

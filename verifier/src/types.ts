@@ -45,9 +45,12 @@ export interface DatePart {
   year?: number;
   month?: number; // 1-12
   day?: number;
+  dayHigh?: number; // end day of a date range ("13-14 March")
   hour?: number; // 0-23
   minute?: number;
+  second?: number; // 0-59
   weekday?: number; // 0=Sun .. 6=Sat, a stated weekday
+  tz?: string; // stated time-zone label (IST, UTC, BST ...), upper-cased
 }
 
 export interface AuthorityTag {
@@ -83,6 +86,8 @@ export interface SourceFact {
   approvedAt: string; // ISO date; newer wins
   retired?: boolean;
   unreduced?: boolean; // supports nothing (too_complex / tainted / ambiguous)
+  dependent?: boolean; // part of a coordinate structure: backs only a dependent claim
+  marked?: boolean; // the source statement carries a correction marker
   slots: Slots;
 }
 

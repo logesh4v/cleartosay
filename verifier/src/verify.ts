@@ -101,27 +101,64 @@ function diffSlots(d: Slots, f: Slots): string[] {
   return diffs;
 }
 
-function conflictsWith(d: Slots, f: SourceFact): boolean {
-  if (!subjectMatch(d, f.slots) || d.relation !== f.slots.relation) return false;
-  if (!setEq(d.context, f.slots.context)) return false; // different context handled by containment
-  const sameUnit = (d.unit ?? null) === (f.slots.unit ?? null);
-  const di = intervalOf(d), fi = intervalOf(f.slots);
+function slotsConflict(d: Slots, f: Slots): boolean {
+  if (!subjectMatch(d, f) || d.relation !== f.relation) return false;
+  if (!setEq(d.context, f.context)) return false; // different context handled by containment
+  const sameUnit = (d.unit ?? null) === (f.unit ?? null);
+  const di = intervalOf(d), fi = intervalOf(f);
   if (sameUnit && di && fi && !overlaps(di, fi)) return true;
   if (sameUnit) {
-    if (datesDiffer(d.date, f.slots.date)) return true;
-    if ((d.object ?? null) !== (f.slots.object ?? null)) return true;
-    if (!!d.negation !== !!f.slots.negation) return true;
-    if (foldTense(d) !== foldTense(f.slots)) return true;
-    if ((d.modality ?? "REALIS") !== (f.slots.modality ?? "REALIS")) return true;
+    if (datesDiffer(d.date, f.date)) return true;
+    if ((d.object ?? null) !== (f.object ?? null)) return true;
+    if (!!d.negation !== !!f.negation) return true;
+    if (foldTense(d) !== foldTense(f)) return true;
+    if ((d.modality ?? "REALIS") !== (f.modality ?? "REALIS")) return true;
   }
-  if (d.relation === "STATUS" && selfAuthority(d) !== selfAuthority(f.slots)) return true;
+  if (d.relation === "STATUS" && selfAuthority(d) !== selfAuthority(f)) return true;
   return false;
 }
+function conflictsWith(d: Slots, f: SourceFact): boolean {
+  return slotsConflict(d, f.slots);
+}
 
-function matchClaim(d: Slots, facts: SourceFact[]): { verdict: "CLEAR" | "HOLD"; reason?: string; differing?: string[]; nearest?: string } {
-  const K = facts.filter((f) => !f.retired && !f.unreduced && subjectMatch(d, f.slots) && d.relation === f.slots.relation);
+function isCancellation(s: Slots): boolean {
+  return s.relation === "STATUS" && selfAuthority(s).split(",").includes("CANCELLED");
+}
+
+// An explicit correction marker in the newer statement. Two library facts that
+// merely disagree (no marker) stay a CONFLICT (spec K1/K6/K7); a marked newer
+// statement is a correction that quarantines the stale fact.
+const CORRECTION_MARKER = /\b(no longer|previously|now|rescheduled|moved|relocated|postponed|cancelled|correction|corrected|updated|revised|instead)\b/i;
+
+// Cross-source lifecycle (brief pt 3): a newer MARKED source fact that conflicts
+// with an older one for the same subject+relation retires the older, so a
+// correction, reschedule or "no longer" cannot vanish and leave the stale fact
+// backing a CLEAR (REDTEAM A42, A44, A46, A47).
+function retireSuperseded(facts: SourceFact[]): void {
+  for (const older of facts) {
+    if (older.retired) continue;
+    for (const newer of facts) {
+      if (newer === older || newer.unreduced || !newer.marked) continue;
+      if (newer.approvedAt <= older.approvedAt) continue;
+      if (slotsConflict(older.slots, newer.slots)) { older.retired = true; break; }
+    }
+  }
+}
+
+function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean): { verdict: "CLEAR" | "HOLD"; reason?: string; differing?: string[]; nearest?: string } {
+  // a cancelled event blocks any scheduled (date/venue/time) claim about it
+  if (scheduled(d.relation)) {
+    const cancels = facts.filter((f) => !f.retired && isCancellation(f.slots) && subjectMatch(d, f.slots));
+    if (cancels.length) return { verdict: "HOLD", reason: "superseded", nearest: cancels[0].sourceId };
+  }
+  // an independent claim needs an independent source fact; a dependent claim (part
+  // of a coordinate structure) may also be backed by a dependent source fact.
+  const usable = facts.filter((f) => !f.retired && !f.unreduced && (isDependent || !f.dependent));
+  const K = usable.filter((f) => subjectMatch(d, f.slots) && d.relation === f.slots.relation);
   const matches = K.filter((f) => diffSlots(d, f.slots).length === 0);
-  const conflicts = K.filter((f) => conflictsWith(d, f));
+  // A disjunction alternative ("Hall A or Hall B") is not a conflicting assertion,
+  // so a dependent source fact never counts as a conflict (REDTEAM C04).
+  const conflicts = K.filter((f) => !f.dependent && conflictsWith(d, f));
 
   if (matches.length >= 1) {
     const matched = matches[0];
@@ -157,6 +194,7 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor): SourceFact[]
   for (const src of input.sources) {
     const ex = extractor.extractSource(src.text);
     const typed = typeExtraction(ex, src.eventId, input.policy);
+    const marked = CORRECTION_MARKER.test(src.text);
     for (const t of typed) {
       if (t.kind !== "fact" || !t.slots) continue; // framing/hold/unreduced support nothing
       facts.push({
@@ -166,10 +204,13 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor): SourceFact[]
         eventId: t.slots.eventId ?? src.eventId,
         approvedAt: src.approvedAt,
         retired: src.retired,
+        dependent: t.dependent,
+        marked,
         slots: t.slots,
       });
     }
   }
+  retireSuperseded(facts);
   return facts;
 }
 
@@ -202,7 +243,7 @@ export function verify(input: CheckInput, extractor: Extractor): VerifyResult {
       if (!holdReason) { holdReason = t.reason; }
       continue;
     }
-    const m = matchClaim(t.slots, facts);
+    const m = matchClaim(t.slots, facts, !!t.dependent);
     const ok = m.verdict === "CLEAR";
     claims.push({
       clauseId: t.clauseId, text: t.text, kind: "fact", ok, frame: undefined,
