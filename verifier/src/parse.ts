@@ -22,69 +22,177 @@ const RELATIVE_WORDS = new Set([
   "dozens", "hundreds", "thousands", "lakhs", "crores", "millions",
 ]);
 
-export interface NumberParse {
-  value: number | null;
-  relative: boolean;
-  malformed?: boolean; // a number-shaped token with invalid structure (bad comma grouping)
+// ---------------------------------------------------------------------------
+// Exact rationals (REDTEAM4 P0). Every quantity is a reduced fraction n/d of
+// BigInts, carried as the canonical string "n/d" so slots stay JSON-safe.
+// Equality is string equality of reduced forms; ordering cross-multiplies.
+// No JS Number ever holds a compared quantity, so 2^53 and 2^53+1 differ,
+// 0.1 and 0.10000000000000001 differ, and a 309-digit value never becomes
+// Infinity.
+// ---------------------------------------------------------------------------
+function bgcd(a: bigint, b: bigint): bigint {
+  if (a < 0n) a = -a;
+  if (b < 0n) b = -b;
+  while (b) [a, b] = [b, a % b];
+  return a;
+}
+export function ratKey(n: bigint, d: bigint = 1n): string {
+  if (d === 0n) throw new Error("ratKey: zero denominator");
+  if (d < 0n) { n = -n; d = -d; }
+  const g = bgcd(n, d) || 1n;
+  return `${n / g}/${d / g}`;
+}
+export function ratParts(k: string): [bigint, bigint] {
+  const m = /^(-?\d+)\/(\d+)$/.exec(k);
+  if (!m) throw new Error(`ratParts: not a rational key: ${k}`);
+  return [BigInt(m[1]), BigInt(m[2])];
+}
+export function ratCmp(a: string, b: string): number {
+  const [an, ad] = ratParts(a), [bn, bd] = ratParts(b);
+  const l = an * bd, r = bn * ad;
+  return l < r ? -1 : l > r ? 1 : 0;
+}
+export function ratMulInt(a: string, f: bigint): string {
+  const [n, d] = ratParts(a);
+  return ratKey(n * f, d);
 }
 
-// Parse a number from a surface string: digits (with , grouping) or number words.
-// "a dozen" => 12, "half dozen" => 6. Relative words => relative:true, value null.
-// Invalid comma grouping ("8,0") => malformed:true (never silently normalised).
+// A digit string longer than this is not a plausible event quantity and is
+// rejected as malformed rather than compared. shortcut: fixed cap, raise it if
+// a real corpus carries longer exact counts.
+const MAX_DIGITS = 30;
+
+// "12", "1.5", "0.000000001" -> exact rational; anything else -> null.
+function decimalRat(t: string): string | null {
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(t);
+  if (!m) return null;
+  if (m[1].length + (m[2]?.length ?? 0) > MAX_DIGITS) return null;
+  if (/^0\d/.test(m[1])) return null; // leading zero (REDTEAM2 "080")
+  const frac = m[2] ?? "";
+  return ratKey(BigInt(m[1] + frac), 10n ** BigInt(frac.length));
+}
+
+export interface NumberParse {
+  value: string | null; // canonical rational "n/d"
+  relative: boolean;
+  malformed?: boolean; // number-shaped but structurally invalid
+}
+
+const BIG_SCALES: Record<string, bigint> = {
+  thousand: 1000n, lakh: 100000n, million: 1000000n, crore: 10000000n, billion: 1000000000n,
+};
+const NUMBER_VOCAB = new Set([
+  ...Object.keys(ONES), ...Object.keys(TENS), ...Object.keys(SCALES), "a", "an", "and", "dozen",
+]);
+
+// sub100 := ONES(0-19) | TENS | TENS ONES(1-9) | "TENS-ONES"
+function sub100(ws: string[], i: number): [bigint, number] | null {
+  const w = ws[i];
+  if (w === undefined) return null;
+  const hy = /^([a-z]+)-([a-z]+)$/.exec(w);
+  if (hy) {
+    const t = TENS[hy[1]], o = ONES[hy[2]];
+    if (t === undefined || o === undefined || o < 1 || o > 9) return null;
+    return [BigInt(t + o), i + 1];
+  }
+  if (ONES[w] !== undefined) return [BigInt(ONES[w]), i + 1];
+  if (TENS[w] !== undefined) {
+    const o = ONES[ws[i + 1] ?? ""];
+    if (o !== undefined && o >= 1 && o <= 9) return [BigInt(TENS[w] + o), i + 2];
+    return [BigInt(TENS[w]), i + 1];
+  }
+  return null;
+}
+// sub1000 := sub100 | (ONES(1-9)|a|an) hundred [ [and] sub100 ]
+function sub1000(ws: string[], i: number): [bigint, number] | null {
+  let lead: [bigint, number] | null = null;
+  if ((ws[i] === "a" || ws[i] === "an") && ws[i + 1] === "hundred") lead = [1n, i + 1];
+  else lead = sub100(ws, i);
+  if (!lead) return null;
+  if (ws[lead[1]] !== "hundred") return lead;
+  if (lead[0] < 1n || lead[0] > 9n) return null; // "twenty hundred", "zero hundred"
+  let v = lead[0] * 100n;
+  let j = lead[1] + 1;
+  if (ws[j] === "and") {
+    const tail = sub100(ws, j + 1);
+    if (!tail || tail[0] === 0n) return null; // "and" must introduce a real tail
+    return [v + tail[0], tail[1]];
+  }
+  const tail = sub100(ws, j);
+  if (tail && tail[0] > 0n) { v += tail[0]; j = tail[1]; }
+  return [v, j];
+}
+// Strict English number-word grammar: groups joined by strictly decreasing big
+// scales. "one-two", "one and two", "one hundred hundred", "one million
+// million" are malformed (REDTEAM4 A40-A43), never summed.
+function parseWords(ws: string[]): bigint | null {
+  if (ws.length === 0) return null;
+  // dozen: "dozen", "a dozen", "<one..nine> dozen" only.
+  if (ws.includes("dozen")) {
+    if (ws.length === 1) return 12n;
+    if (ws.length === 2 && ws[1] === "dozen") {
+      if (ws[0] === "a") return 12n;
+      const o = ONES[ws[0]];
+      if (o !== undefined && o >= 1 && o <= 9) return BigInt(o) * 12n;
+    }
+    return null;
+  }
+  if (ws.length === 1 && ws[0] === "zero") return 0n;
+  let total = 0n;
+  let lastScale: bigint | null = null;
+  let i = 0;
+  while (i < ws.length) {
+    let g: [bigint, number] | null;
+    if ((ws[i] === "a" || ws[i] === "an") && BIG_SCALES[ws[i + 1] ?? ""] !== undefined) g = [1n, i + 1];
+    else g = sub1000(ws, i);
+    if (!g || g[0] === 0n) return null;
+    i = g[1];
+    const sc = BIG_SCALES[ws[i] ?? ""];
+    if (sc !== undefined) {
+      if (lastScale !== null && sc >= lastScale) return null;
+      lastScale = sc;
+      total += g[0] * sc;
+      i++;
+      if (ws[i] === "and") i++; // "one thousand and five"
+      continue;
+    }
+    total += g[0];
+    if (i !== ws.length) return null; // anything after the units group
+    lastScale = 1n;
+  }
+  return total;
+}
+
+// Parse a number from a surface string: digits (with , grouping), a decimal,
+// or number words. Relative words => relative:true. Bad grouping, signs,
+// exponents, leading zeros, over-long digit runs and ungrammatical word
+// sequences => malformed:true (never silently normalised).
 export function parseNumber(surface: string): NumberParse {
   const s = surface.trim().toLowerCase();
   if (!s) return { value: null, relative: false };
+  const bad = { value: null, relative: false, malformed: true };
 
-  // Internal whitespace between digits is never a supported grouping format:
-  // "1 000" is a malformed number, not 1000 (REDTEAM3 A61). Word numbers
-  // ("one hundred") have no digit-space-digit run and are unaffected.
-  if (/\d\s+\d/.test(s)) return { value: null, relative: false, malformed: true };
+  // "1 000" is malformed, not 1000 (REDTEAM3 A61).
+  if (/\d\s+\d/.test(s)) return bad;
 
-  // A comma-bearing token must be valid thousands grouping: 1-3 digits then
-  // groups of exactly 3. "8,0" is a malformed number, not 80 (REDTEAM A50).
+  // comma grouping must be 1-3 digits then groups of exactly 3 (REDTEAM A50).
   if (/,/.test(s) && /\d/.test(s)) {
-    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return { value: Number(s.replace(/,/g, "")), relative: false };
-    return { value: null, relative: false, malformed: true };
+    if (!/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return bad;
+    const v = decimalRat(s.replace(/,/g, ""));
+    return v === null ? bad : { value: v, relative: false };
   }
 
-  // plain digits or decimal (decimals preserved; "1.5" stays 1.5, never 15)
-  const spaceless = s.replace(/\s/g, "");
-  if (/^\d+(\.\d+)?$/.test(spaceless)) {
-    // a leading zero on a multi-digit integer is not a clean count (REDTEAM2 A06
-    // "080"): reject rather than silently reading it as 80.
-    if (/^0\d/.test(spaceless)) return { value: null, relative: false, malformed: true };
-    return { value: Number(spaceless), relative: false };
+  if (/\d/.test(s)) {
+    const v = decimalRat(s);
+    return v === null ? bad : { value: v, relative: false };
   }
 
-  const words = s.split(/[\s-]+/).filter(Boolean);
-  if (words.some((w) => RELATIVE_WORDS.has(w))) return { value: null, relative: true };
-
-  // dozen handling
-  if (words.includes("dozen")) {
-    if (words.includes("half")) return { value: 6, relative: false };
-    const mult = words.find((w) => ONES[w] !== undefined);
-    return { value: (mult ? ONES[mult] : 1) * 12, relative: false };
-  }
-
-  let total = 0;
-  let current = 0;
-  let sawNumber = false;
-  for (const w of words) {
-    if (w === "a" || w === "an") continue;
-    if (w === "and") continue;
-    if (ONES[w] !== undefined) { current += ONES[w]; sawNumber = true; }
-    else if (TENS[w] !== undefined) { current += TENS[w]; sawNumber = true; }
-    else if (SCALES[w] !== undefined) {
-      const scale = SCALES[w];
-      if (scale >= 1000) { total += (current || 1) * scale; current = 0; }
-      else { current = (current || 1) * scale; }
-      sawNumber = true;
-    } else {
-      return { value: null, relative: false }; // an unknown token: not a pure number
-    }
-  }
-  if (!sawNumber) return { value: null, relative: false };
-  return { value: total + current, relative: false };
+  const words = s.split(/\s+/).filter(Boolean);
+  if (words.some((w) => w.split("-").some((p) => RELATIVE_WORDS.has(p)))) return { value: null, relative: true };
+  const allNumberVocab = words.every((w) => NUMBER_VOCAB.has(w) || /^[a-z]+-[a-z]+$/.test(w) && w.split("-").every((p) => NUMBER_VOCAB.has(p)));
+  if (!allNumberVocab) return { value: null, relative: false }; // not a pure number
+  const v = parseWords(words);
+  return v === null ? bad : { value: ratKey(v), relative: false };
 }
 
 const MONTHS: Record<string, number> = {
@@ -243,7 +351,7 @@ export function parseDate(surface: string, order: DateOrder = "DMY"): DateParse 
 }
 
 export interface MoneyParse {
-  value: number | null;
+  value: string | null; // canonical rational "n/d"
   unit: string | null;
 }
 
@@ -251,18 +359,14 @@ export interface MoneyParse {
 // grouping, optional single decimal. No sign, no leading zero, no exponent, no
 // underscore, no stray characters. Anything else => null (REDTEAM2 money/count
 // surfaces: 5,00 / 080 / 1e3 / 1_000 / +80).
-function parseStrictDigits(tok: string): number | null {
+function parseStrictDigits(tok: string): string | null {
   const t = tok.trim();
   if (!t || /[^\d.,]/.test(t)) return null; // only digits, comma, dot allowed
   if (t.includes(",")) {
     if (!/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) return null; // bad grouping (5,00)
-    const n = Number(t.replace(/,/g, ""));
-    return Number.isFinite(n) ? n : null;
+    return decimalRat(t.replace(/,/g, ""));
   }
-  if (!/^\d+(\.\d+)?$/.test(t)) return null;
-  if (/^0\d/.test(t)) return null; // leading zero
-  const n = Number(t);
-  return Number.isFinite(n) ? n : null;
+  return decimalRat(t);
 }
 
 // Currency words -> id. Only this closed allowlist is honoured; EUR/GBP/SGD/BRL

@@ -3,13 +3,13 @@
 // No model runs here.
 
 import type { Slots, AuthorityTag, Comparator, Tense, Modality } from "./types.ts";
-import type { ExtractedClause, Extraction } from "./extractor.ts";
+import type { ExtractedClause, Extraction, Roles, RoleSpans, Span } from "./extractor.ts";
 import {
   RELATIONS, UNITS, COMPARATOR_CUES, DATE_COMPARATOR_CUES, NEGATION_CUES,
   MODALITY_CUES, PAST_AUX, FUTURE_AUX, AUTHORITY_CUES,
   EVALUATIVE_PREDICATES, SUBORDINATORS, PRONOUN_SUBJECTS, POSSESSIVE_DETERMINERS,
   FRAMING_WORDS, FUNCTION_WORDS, ASSERTIVE_REPORT_VERBS, HEARSAY_REPORT_VERBS,
-  HEDGE_LABELS, EVENT_VOCAB, OBJECT_DETERMINERS, NOUN_SINGULAR,
+  HEDGE_LABELS, EVENT_VOCAB,
 } from "./tables.ts";
 import { parseNumber, parseDate, parseMoney, normalizeUrl } from "./parse.ts";
 import type { DateOrder } from "./parse.ts";
@@ -21,15 +21,6 @@ export interface Policy {
   orgWide: string[];
   // numeric-date order ("03/04/2027"); default day-first (DMY)
   dateOrder?: DateOrder;
-}
-
-// Single-word verbs recognised by the relation table, so a leftover verb whose
-// lemma differs from Nova's ("covers" vs proposed "cover") is still consumed.
-const RELATION_WORDS = new Set<string>();
-for (const r of RELATIONS) {
-  for (const v of [...r.synonyms, ...(r.converseSynonyms ?? [])]) {
-    if (!v.includes(" ")) RELATION_WORDS.add(v);
-  }
 }
 
 // Subordinators that introduce a compared condition rather than a hard HOLD.
@@ -59,6 +50,14 @@ const STATUS_VOCAB: Record<string, string> = {
   // as closed canonical values only; an unknown status ("pending", "waitlisted",
   // "active", "shut") still fails closed, and a changed status still conflicts.
   available: "AVAILABLE", shared: "SHARED",
+  // REDTEAM4 usefulness: closed passive provision statuses and a dietary status.
+  provided: "PROVIDED", offered: "OFFERED", vegan: "VEGAN",
+  // Closed event-language values ("The session is in English", "The workshop
+  // language is Tamil"). Only these names; "Polish" is deliberately absent so
+  // it can never fold onto "polish".
+  english: "LANG_ENGLISH", tamil: "LANG_TAMIL", hindi: "LANG_HINDI",
+  telugu: "LANG_TELUGU", kannada: "LANG_KANNADA", malayalam: "LANG_MALAYALAM",
+  marathi: "LANG_MARATHI", bengali: "LANG_BENGALI",
 };
 function statusCanonical(surface: string): string | null {
   return STATUS_VOCAB[surface.trim().toLowerCase()] ?? null;
@@ -75,6 +74,7 @@ export interface TypedClause {
   sourceFactHint?: string;
   dependent?: boolean; // part of a coordinate structure: cannot back an independent claim
   hedge?: boolean; // carries an uncertainty label ("unconfirmed")
+  subjectKey?: string; // resolved subject, when the spans were sound (lifecycle taint scope)
 }
 
 function tokenize(text: string): string[] {
@@ -203,30 +203,168 @@ function normalizeAuthority(text: string, roles: NonNullable<ExtractedClause["ro
   return { tags, phrases };
 }
 
-// Verify role surfaces appear in the order the frame fixes (positions in text).
-function frameOrderOk(frame: string | undefined, text: string, roles: NonNullable<ExtractedClause["roles"]>): boolean {
-  const low = text.toLowerCase();
-  const at = (s?: string) => (s ? low.indexOf(s.toLowerCase()) : -1);
+// ---------------------------------------------------------------------------
+// REDTEAM4 invariant 1: text integrity. A clause is typed only when its text is
+// NFC, carries no control/format/private/unassigned/combining code point, no
+// non-ASCII space or digit, and every letter is Latin script. Invisible joiners,
+// combining accents and Cyrillic/Greek look-alikes therefore HOLD before any
+// comparison (A10-A13). shortcut: Latin-only, widen with a confusables table
+// when non-Latin posts are in scope.
+// ---------------------------------------------------------------------------
+const UNSAFE_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{M}\p{Zl}\p{Zp}]/u;
+export function textUnsafe(t: string): boolean {
+  if (t.normalize("NFC") !== t) return true;
+  if (UNSAFE_CHAR.test(t)) return true;
+  for (const ch of t) {
+    if (/\p{Zs}/u.test(ch) && ch !== " ") return true;
+    if (/\p{L}/u.test(ch) && !/\p{Script=Latin}/u.test(ch)) return true;
+    if (/\p{N}/u.test(ch) && !/[0-9]/.test(ch)) return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// REDTEAM4 invariant 1: identity-bearing spans. Each role is an offset range
+// into the OWNING clause text. Checked: integer bounds inside the clause,
+// case-sensitive slice == surface (the only tolerance is the orthographic
+// capital of a clause-initial span), no surrounding whitespace, no split
+// surrogate pair, whole-token boundaries, and pairwise non-overlap. Equal
+// surfaces are never merged and no surface is ever searched for.
+// ---------------------------------------------------------------------------
+const WORD_CH = /[\p{L}\p{N}]/u;
+const isWordCh = (c: string | undefined) => !!c && WORD_CH.test(c);
+
+function spanReason(text: string, sp: unknown): string | null {
+  if (!sp || typeof sp !== "object") return "role span";
+  const { start, end, surface } = sp as Span;
+  if (!Number.isInteger(start) || !Number.isInteger(end) || typeof surface !== "string") return "role span";
+  if (start < 0 || end > text.length || start >= end) return "role span";
+  const slice = text.slice(start, end);
+  if (slice !== surface) {
+    const initial = start === text.length - text.trimStart().length;
+    const foldOk = initial && slice.length === surface.length && slice.slice(1) === surface.slice(1)
+      && slice[0].toLowerCase() === surface[0].toLowerCase();
+    if (!foldOk) return "role span";
+  }
+  if (slice.trim() !== slice) return "role span";
+  const cs = text.charCodeAt(start), ce = text.charCodeAt(end - 1);
+  if (cs >= 0xdc00 && cs <= 0xdfff) return "role span";
+  if (ce >= 0xd800 && ce <= 0xdbff) return "role span";
+  if (isWordCh(slice[0]) && isWordCh(text[start - 1])) return "role span";
+  if (isWordCh(slice[slice.length - 1]) && isWordCh(text[end])) return "role span";
+  return null;
+}
+
+interface NamedSpan { role: string; span: Span; }
+interface SpanCheck {
+  ok: boolean;
+  reason?: string;
+  roles: Roles; // role surfaces read from the clause text slices, never from Nova
+  list: NamedSpan[];
+  implied: boolean; // subject implied (THIS_EVENT only)
+  reflexive: boolean; // recipient is the subject span itself
+}
+function checkSpans(text: string, spans: RoleSpans | undefined): SpanCheck {
+  const fail = (reason: string): SpanCheck => ({ ok: false, reason, roles: {}, list: [], implied: false, reflexive: false });
+  if (!spans || typeof spans !== "object") return fail("role span");
+  const list: NamedSpan[] = [];
+  const single = ["relationVerb", "object", "recipient", "value", "date", "link", "status"] as const;
+  let implied = spans.subject === undefined || spans.subject === "implied";
+  if (!implied) list.push({ role: "subject", span: spans.subject as Span });
+  for (const k of single) if (spans[k] !== undefined) list.push({ role: k, span: spans[k] as Span });
+  for (const k of ["topics", "context"] as const) {
+    const arr = spans[k];
+    if (arr === undefined) continue;
+    if (!Array.isArray(arr) || arr.length === 0) return fail("role span");
+    for (const sp of arr) list.push({ role: k, span: sp });
+  }
+  for (const n of list) { const r = spanReason(text, n.span); if (r) return fail(r); }
+  // Pairwise non-overlap over EVERY role span, equal surfaces included. The
+  // single sanctioned share: a RECEIVES recipient that is exactly the subject
+  // span ("Attendees receive a pack": the subject is the receiver).
+  let reflexive = false;
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      const a = list[i], b = list[j];
+      if (a.span.start < b.span.end && b.span.start < a.span.end) {
+        const same = a.span.start === b.span.start && a.span.end === b.span.end;
+        const pair = new Set([a.role, b.role]);
+        if (same && pair.has("subject") && pair.has("recipient")) { reflexive = true; continue; }
+        return fail("role span");
+      }
+    }
+  }
+  const slice = (sp?: Span) => (sp ? text.slice(sp.start, sp.end) : undefined);
+  const roles: Roles = {
+    subject: implied ? undefined : slice(spans.subject as Span),
+    relationVerb: slice(spans.relationVerb), object: slice(spans.object), recipient: slice(spans.recipient),
+    value: slice(spans.value), date: slice(spans.date), link: slice(spans.link), status: slice(spans.status),
+    topics: spans.topics?.map((s) => text.slice(s.start, s.end)),
+    context: spans.context?.map((s) => text.slice(s.start, s.end)),
+  };
+  return { ok: true, roles, list, implied, reflexive };
+}
+
+// Frame order read from span offsets (spec 5.2 step 1). A model that swaps
+// subject/object dies here.
+function frameOrderOk(frame: string | undefined, text: string, sc: SpanCheck): boolean {
+  const at = (role: string) => sc.list.find((n) => n.role === role)?.span.start ?? -1;
+  const s = at("subject"), v = at("relationVerb"), o = at("object"), r = at("recipient");
   if (frame === "F6") {
-    const s = at(roles.subject), v = at(roles.relationVerb), o = at(roles.object);
-    if (s < 0 || v < 0 || o < 0) return true; // missing surface: other checks catch it
+    if (s < 0 || v < 0 || o < 0) return true; // missing role: completeness checks catch it
     return s < v && v < o;
   }
   if (frame === "F7") {
-    const by = low.indexOf(" by ");
-    const s = at(roles.subject), o = at(roles.object);
+    const by = text.toLowerCase().indexOf(" by ");
     if (s < 0 || o < 0 || by < 0) return true;
     return o < by && s > by; // OBJ ... by SUBJ
   }
   if (frame === "F8") {
-    const s = at(roles.subject), v = at(roles.relationVerb), r = at(roles.recipient);
     if (s < 0 || v < 0 || r < 0) return true;
-    // a reflexive recipient (the subject is itself the receiver, e.g.
-    // "participants receive a certificate") carries no trailing-order constraint
-    if (roles.subject && roles.recipient && roles.subject.toLowerCase() === roles.recipient.toLowerCase()) return s < v;
+    if (sc.reflexive) return s < v;
     return s < v && v < r;
   }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// REDTEAM4 invariant 3: typed quantifiers. The determiner of every noun role
+// (inside the span, or the token right before it) becomes a compared slot.
+// each/every/all/some/most/no/any/both are never dropped; on objects and
+// non-reflexive recipients the plain article (a/an/the/none) is compared too,
+// so "a badge" never equals "badges" or "all badges".
+// ---------------------------------------------------------------------------
+const DETERMINER: Record<string, string> = {
+  a: "INDEF", an: "INDEF", the: "DEF", this: "DEF", our: "DEF",
+  each: "EACH", every: "EVERY", all: "ALL", some: "SOME", most: "MOST",
+  no: "NO", any: "ANY", both: "BOTH",
+};
+const STRONG_QUANT = new Set(["EACH", "EVERY", "ALL", "SOME", "MOST", "NO", "ANY", "BOTH"]);
+export const QUANT_WORDS = new Set(["each", "every", "all", "some", "most", "any", "both", "except"]);
+
+interface Tok { start: number; end: number; low: string; }
+function tokensOf(text: string): Tok[] {
+  const out: Tok[] = [];
+  for (const m of text.matchAll(/\S+/g)) {
+    let s = m.index!, e = s + m[0].length;
+    while (s < e && /[.,;:!?()"']/.test(text[s])) s++;
+    while (e > s && /[.,;:!?()"']/.test(text[e - 1])) e--;
+    if (e > s) out.push({ start: s, end: e, low: text.slice(s, e).toLowerCase() });
+  }
+  return out;
+}
+
+interface NounRole { det: string; noun: string; detRange?: [number, number]; }
+function nounRole(text: string, sp: Span, toks: Tok[]): NounRole {
+  const slice = text.slice(sp.start, sp.end);
+  const words = slice.split(/\s+/);
+  const first = words[0].toLowerCase();
+  if (words.length > 1 && DETERMINER[first]) return { det: DETERMINER[first], noun: words.slice(1).join(" ") };
+  const prev = [...toks].reverse().find((t) => t.end <= sp.start);
+  if (prev && DETERMINER[prev.low] && /^\s+$/.test(text.slice(prev.end, sp.start))) {
+    return { det: DETERMINER[prev.low], noun: slice, detRange: [prev.start, prev.end] };
+  }
+  return { det: "NONE", noun: slice };
 }
 
 // Hard subordinators always fail closed. "that" (report frame) and when/who/which
@@ -234,7 +372,10 @@ function frameOrderOk(frame: string | undefined, text: string, roles: NonNullabl
 const HARD_SUBORDINATORS = SUBORDINATORS.filter((w) => !["when", "who", "which", "that"].includes(w));
 
 function tooComplex(text: string, opts: { reportHandled?: boolean; condHandled?: boolean } = {}): boolean {
-  const low = text.toLowerCase();
+  // "provided" closing a copular clause ("Live captions are provided") is a
+  // participle status, not the "provided (that)" subordinator.
+  let low = text.toLowerCase().replace(/[.!]+\s*$/, "");
+  if (/\b(is|are|was|were|be|been)\s+provided$/.test(low)) low = low.replace(/provided$/, "");
   if (HARD_SUBORDINATORS.some((w) => hasWord(low, w))) return true;
   if (!opts.reportHandled && hasWord(low, "that")) return true;
   if (!opts.condHandled && CONDITION_SUBORDINATORS.some((w) => hasWord(low, w))) return true;
@@ -285,32 +426,33 @@ function extractCondition(text: string): { phrase: string; start: number } | nul
 }
 
 // leftover-word and unknown-word check over a fact clause.
+// REDTEAM4 invariant 2: full factual-token coverage of ONE clause, by position.
+// A token is covered only when it lies inside one of this clause's own role
+// spans or code-derived cue ranges. A word elsewhere in the sentence never
+// covers it, and a role surface that also occurs elsewhere covers only its own
+// occurrence.
 function leftoverCheck(
   text: string,
-  roles: NonNullable<ExtractedClause["roles"]>,
-  relationVerb: string,
+  roles: Roles,
+  covered: Array<[number, number]>,
   consumedCuePhrases: string[],
   policy: Policy,
-): { ok: boolean; reason?: string } {
-  const toks = tokenize(text);
-  // build the set of consumed tokens from role surfaces + cue phrases + verb
-  const consumed = new Set<string>();
-  const addSurface = (s?: string | string[]) => {
-    if (!s) return;
-    const arr = Array.isArray(s) ? s : [s];
-    for (const item of arr) for (const t of tokenize(item)) consumed.add(t);
-  };
-  addSurface(roles.subject);
-  addSurface(roles.object);
-  addSurface(roles.recipient);
-  addSurface(roles.value);
-  addSurface(roles.date);
-  addSurface(roles.link);
-  addSurface(roles.status);
-  addSurface(roles.topics);
-  addSurface(roles.context);
-  addSurface(relationVerb);
-  for (const p of consumedCuePhrases) addSurface(p);
+): { ok: boolean; reason?: string; unknown?: boolean } {
+  const toks = tokensOf(text);
+  const ranges: Array<[number, number]> = [...covered];
+  const low = text.toLowerCase();
+  for (const p of consumedCuePhrases) {
+    const ph = p.trim().toLowerCase();
+    if (!ph) continue;
+    let from = 0;
+    for (;;) {
+      const i = low.indexOf(ph, from);
+      if (i < 0) break;
+      const j = i + ph.length;
+      if (!(isWordCh(ph[0]) && isWordCh(low[i - 1])) && !(isWordCh(ph[ph.length - 1]) && isWordCh(low[j]))) ranges.push([i, j]);
+      from = i + 1;
+    }
+  }
 
   // unknown-word check on entity-bearing spans (subject/object/recipient/topics)
   const entityTokens = new Set<string>();
@@ -333,13 +475,15 @@ function leftoverCheck(
   }
 
   const leftovers: string[] = [];
-  for (const t of toks) {
-    if (consumed.has(t)) continue;
+  for (const tk of toks) {
+    if (ranges.some(([s, e]) => tk.start >= s && tk.end <= e)) continue;
+    const t = tk.low;
+    // a quantifier is typed meaning: uncovered, it is a leftover, never skipped
+    if (QUANT_WORDS.has(t)) { leftovers.push(t); continue; }
     if (FUNCTION_WORDS.has(t)) continue;
     if (FRAMING_WORDS.has(t)) continue; // greeting / CTA words carry no claim
     if (EVENT_VOCAB.has(t)) continue; // ordinary event-post nouns carry no claim
-    if (RELATION_WORDS.has(t)) continue; // a relation verb (lemma may differ from Nova's)
-    leftovers.push(t); // a numeral a value span did not cover is NOT discarded (REDTEAM A05/A06)
+    leftovers.push(t); // a numeral or relation word no span covered is NOT discarded
   }
   if (leftovers.length > 0) return { ok: false, reason: `unparsed words: ${leftovers[0]}` };
   return { ok: true };
@@ -349,62 +493,49 @@ function isMonthOrWeekday(w: string): boolean {
   return /^(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(w);
 }
 
-// Light, closed inflection for an object/recipient noun (REDTEAM3 fix 5): lower
-// case, drop one leading determiner, singularise each word only through the
-// closed NOUN_SINGULAR table. Numbers, statuses and negation never pass through
-// here, and an unknown plural keeps its surface (fails closed on match).
-function normalizeNoun(s: string | null | undefined): string | null {
-  if (!s) return s ?? null;
-  let words = s.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length > 1 && OBJECT_DETERMINERS.includes(words[0])) words = words.slice(1);
-  return words.map((w) => NOUN_SINGULAR[w] ?? w).join(" ");
+// Object / recipient identity. An approved alias resolves to its entity id;
+// any other noun keeps its exact case (only a clause-initial capital folds),
+// so "US" != "us" and "Polish" != "polish" (REDTEAM4 A09, A18). No plural is
+// folded to a singular: "badges" != "a badge" (A22-A30).
+function nounCanon(noun: string, policy: Policy, atClauseStart: boolean): string {
+  const low = noun.trim().toLowerCase();
+  const ids = policy.aliases[low];
+  if (ids && ids.length === 1) return ids[0];
+  if (ids && ids.length > 1) return `AMBIGUOUS:${low}`;
+  const n = noun.trim();
+  return atClauseStart ? n[0].toLowerCase() + n.slice(1) : n;
 }
 
-// Role-span integrity (REDTEAM3 P0). Every content role surface Nova proposes
-// must be a present, non-overlapping exact substring of the clause it came from.
-// A fabricated, shifted or invented span (value "2 hours" over "2 sessions",
-// object "certificate" over "snacks") is absent and HOLDs; two distinct surfaces
-// claiming the same characters overlap and HOLD. Only this restores the promise
-// that a corrupted proposal can cause HOLD, never CLEAR. The subject (often the
-// implied THIS_EVENT, not literally present) and the relation verb (matched by
-// lemma, so "opens" stands for "open") are validated by resolution and matching
-// instead, not by span.
-function spanIntegrity(text: string, roles: NonNullable<ExtractedClause["roles"]>): { ok: boolean; reason?: string } {
-  const low = text.toLowerCase();
-  const surfaces: string[] = [];
-  const add = (v?: string | null) => { if (v && v.trim()) surfaces.push(v.trim().toLowerCase()); };
-  add(roles.object); add(roles.recipient); add(roles.value);
-  add(roles.date); add(roles.link); add(roles.status);
-  for (const t of roles.topics ?? []) add(t);
-  for (const c of roles.context ?? []) add(c);
-  // presence
-  for (const s of surfaces) if (!low.includes(s)) return { ok: false, reason: "role span" };
-  // non-overlap: distinct surfaces must each take a disjoint occurrence.
-  const distinct = [...new Set(surfaces)].sort((a, b) => b.length - a.length);
-  const occupied: Array<[number, number]> = [];
-  for (const s of distinct) {
-    let placed = false;
-    let from = 0;
-    for (;;) {
-      const i = low.indexOf(s, from);
-      if (i < 0) break;
-      const span: [number, number] = [i, i + s.length];
-      if (!occupied.some(([lo, hi]) => span[0] < hi && lo < span[1])) { occupied.push(span); placed = true; break; }
-      from = i + 1;
-    }
-    if (!placed) return { ok: false, reason: "role span" };
+// REDTEAM4 invariant 6: material-link identity. The material nouns of a LINK
+// clause ("agenda", "slides", "recording") outside the destination span are
+// part of the compared link identity, never discarded.
+export const MATERIAL_NOUNS = new Set([
+  "slides", "slide", "recording", "recordings", "signup", "signups", "handbook",
+  "handbooks", "guide", "guides", "form", "forms", "agenda", "agendas",
+]);
+function linkMaterial(toks: Tok[], linkSpan: Span): { material: string; ranges: Array<[number, number]> } {
+  const outside = toks.filter((t) => t.end <= linkSpan.start || t.start >= linkSpan.end);
+  const ranges: Array<[number, number]> = [];
+  const mats: string[] = [];
+  for (const t of outside) {
+    if (t.low === "link" || t.low === "links") ranges.push([t.start, t.end]);
+    else if (MATERIAL_NOUNS.has(t.low)) { mats.push(t.low); ranges.push([t.start, t.end]); }
   }
-  return { ok: true };
+  return { material: mats.join("+"), ranges };
 }
 
-// Type one clause. sentenceText (all clauses of the same sentence joined) is the
-// scope for role-span presence, so a location split off into a sibling clause
-// ("The Data Club meetup - 40 seats in Room 101") still resolves.
-export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, sentenceText?: string): TypedClause {
+// Type one clause. Every role is an offset span into THIS clause's own text;
+// no sibling clause and no joined sentence text ever satisfies a role
+// (REDTEAM4 A01-A05, A17).
+export function typeClause(c: ExtractedClause, eventId: string, policy: Policy): TypedClause {
   const base = { clauseId: c.clauseId, sentenceId: c.sentenceId, text: c.text, connector: c.connector ?? null, sourceFactHint: c.sourceFactHint, hedge: isHedge(c.text) };
   const text = c.text;
+  if (typeof text !== "string" || !text.trim()) return { ...base, kind: "hold", reason: "empty clause" };
 
   if (isFraming(text)) return { ...base, kind: "framing" };
+
+  // Invisible, combining, control, non-NFC or non-Latin look-alike text never types.
+  if (textUnsafe(text)) return { ...base, kind: "hold", reason: "unsafe text" };
 
   // Quotation is not the author's or source's own assertion (REDTEAM A33-A35).
   if (/["\u201c\u201d]/.test(text)) return { ...base, kind: "hold", reason: "quotation" };
@@ -424,16 +555,20 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, 
   const neg = countNegation(coreForNeg);
   if (neg >= 2) return { ...base, kind: "hold", reason: "double negation" };
 
-  const roles = c.roles ?? {};
-  if (!c.frame || !roles.relationVerb && !roles.status && !roles.link && !(roles.topics)) {
-    // a fact clause with no typable predicate
-  }
+  // A fact clause must name its frame (REDTEAM4 A63).
+  if (!c.frame) return { ...base, kind: "hold", reason: "no frame" };
 
-  // subject
+  // Identity-bearing spans: every role surface is read from this clause's text.
+  const sc = checkSpans(text, c.spans);
+  if (!sc.ok) return { ...base, kind: "hold", reason: sc.reason };
+  const roles = sc.roles;
+
+  // subject (an implied subject is THIS_EVENT and nothing else)
   let subjRes: SubjectRes = { canonical: "THIS_EVENT" };
   if (roles.subject) subjRes = resolveSubject(roles.subject, policy);
   if (subjRes.pronoun) return { ...base, kind: "hold", reason: "pronoun subject" };
   if (subjRes.ambiguous) return { ...base, kind: "hold", reason: "ambiguous alias" };
+  const subjectKey = subjRes.canonical;
 
   // relation
   let relationId = "STATUS";
@@ -441,7 +576,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, 
   const relVerb = roles.relationVerb ?? (roles.status ? "is" : roles.link ? "link" : "");
   if (roles.relationVerb) {
     const r = resolveRelation(roles.relationVerb);
-    if (!r) return { ...base, kind: "hold", reason: "sentence shape not supported" };
+    if (!r) return { ...base, subjectKey, kind: "hold", reason: "sentence shape not supported" };
     relationId = r.id;
     converse = r.converse;
   } else if (roles.link) {
@@ -450,24 +585,31 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, 
     relationId = "TOPIC";
   } else if ((c.frame === "F2" || c.frame === "F3") && roles.value) {
     relationId = "CAPACITY"; // apposition/bracket: relation from the unit default
+  } else if (c.frame === "F5" && roles.object) {
+    relationId = "LOCATED_AT"; // "Hall B for the meetup": the frame is the relation
+  } else if ((c.frame === "F4" || c.frame === "F12") && roles.date) {
+    relationId = "ON_DATE"; // "Saturday 13 March 2027 in Hall B"
   } else if (roles.status) {
     relationId = "STATUS";
+  } else if (c.frame === "F1" || c.frame === "F6" || c.frame === "F7" || c.frame === "F8") {
+    // a verb frame with no verb span has no typable relation
+    return { ...base, subjectKey, kind: "hold", reason: "sentence shape not supported" };
   }
   const rdef = relationDef(relationId);
 
   // F7 agent passive must have an agent (the "by" SUBJ). roles.subject carries it.
-  if (c.frame === "F7" && !roles.subject) return { ...base, kind: "hold", reason: "no agent" };
+  if (c.frame === "F7" && !roles.subject) return { ...base, subjectKey, kind: "hold", reason: "no agent" };
 
   // A STATUS clause whose adjective is outside the closed vocabulary is not a
   // checkable claim and holds (REDTEAM2 pt 5; pt 7 out-of-grammar consistency).
   if (relationId === "STATUS" && roles.status && statusCanonical(roles.status) === null) {
-    return { ...base, kind: "hold", reason: "unsupported status" };
+    return { ...base, subjectKey, kind: "hold", reason: "unsupported status" };
   }
 
   // Frame-order check (spec 5.2 step 1): roles must sit in the order the frame
   // fixes, read from the clause text, NOT from Nova's labels. This is where a
   // model that swaps subject/object (O6) dies.
-  if (!frameOrderOk(c.frame, text, roles)) return { ...base, kind: "hold", reason: "slot subject" };
+  if (!frameOrderOk(c.frame, text, sc)) return { ...base, subjectKey, kind: "hold", reason: "slot subject" };
 
   const consumedCues: string[] = [];
   const lowText = text.toLowerCase();
@@ -477,8 +619,8 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, 
   if (cond) consumedCues.push(cond.phrase);
 
   // number / unit via value surface
-  let num: number | null = null;
-  let numHigh: number | null = null;
+  let num: string | null = null; // exact rational "n/d"
+  let numHigh: string | null = null;
   let unit: string | null = null;
   if (roles.value) {
     const money = parseMoney(roles.value);
@@ -497,8 +639,8 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, 
       }
       const numText = numWords.join(" ").replace(/\+$/, "");
       const np = parseNumber(numText);
-      if (np.relative) return { ...base, kind: "hold", reason: "relative number" };
-      if (np.malformed) return { ...base, kind: "hold", reason: "malformed number" };
+      if (np.relative) return { ...base, subjectKey, kind: "hold", reason: "relative number" };
+      if (np.malformed) return { ...base, subjectKey, kind: "hold", reason: "malformed number" };
       num = np.value;
       if (num !== null && unit === null) unit = "NONE";
     }
@@ -507,15 +649,15 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, 
   // a recognised currency amount cannot back anything (REDTEAM2 pt 1). Holding
   // here is what stops two unparseable surfaces ("1k"/"2k", EUR/₹ with bad
   // grouping, Unicode digits, "version 2.10") from matching as empty==empty.
-  if (roles.value && num === null) return { ...base, kind: "hold", reason: "unparsed value" };
+  if (roles.value && num === null) return { ...base, subjectKey, kind: "hold", reason: "unparsed value" };
 
   // date
   let date = null as Slots["date"];
   if (roles.date) {
     const dp = parseDate(roles.date, policy.dateOrder ?? "DMY");
-    if (dp.relative) return { ...base, kind: "hold", reason: "relative date" };
-    if (dp.invalid) return { ...base, kind: "hold", reason: "invalid date" };
-    if (dp.weekdayMismatch) return { ...base, kind: "hold", reason: "weekday mismatch" };
+    if (dp.relative) return { ...base, subjectKey, kind: "hold", reason: "relative date" };
+    if (dp.invalid) return { ...base, subjectKey, kind: "hold", reason: "invalid date" };
+    if (dp.weekdayMismatch) return { ...base, subjectKey, kind: "hold", reason: "weekday mismatch" };
     date = dp.date;
   }
 
@@ -551,9 +693,34 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, 
   const context = [...(roles.context ?? []), ...(cond ? [cond.phrase] : [])]
     .map((x) => x.trim().toLowerCase()).sort();
 
+  // Positional coverage: own role spans, typed determiners and link material.
+  const toks = tokensOf(text);
+  const covered: Array<[number, number]> = sc.list.map((n) => [n.span.start, n.span.end]);
+  const quant: string[] = [];
+  const spanOf = (role: string) => sc.list.find((n) => n.role === role)?.span;
+  const nounOf = (role: string): NounRole | null => {
+    const sp = spanOf(role);
+    if (!sp) return null;
+    const nr = nounRole(text, sp, toks);
+    if (nr.detRange) covered.push(nr.detRange);
+    return nr;
+  };
+  const subjNoun = nounOf("subject");
+  if (subjNoun && STRONG_QUANT.has(subjNoun.det)) quant.push(`subject:${subjNoun.det}`);
+  const objNoun = relationId === "STATUS" && roles.status ? null : nounOf("object");
+  if (objNoun) quant.push(`object:${objNoun.det}`);
+  const recNoun = sc.reflexive ? null : nounOf("recipient");
+  if (recNoun) quant.push(`recipient:${recNoun.det}`);
+  let material = "";
+  if (relationId === "LINK" && spanOf("link")) {
+    const lm = linkMaterial(toks, spanOf("link")!);
+    material = lm.material;
+    covered.push(...lm.ranges);
+  }
+
   // leftover + unknown-word check
-  const lo = leftoverCheck(text, roles, relVerb, consumedCues, policy);
-  if (!lo.ok) return { ...base, kind: "hold", reason: lo.reason };
+  const lo = leftoverCheck(text, roles, covered, consumedCues, policy);
+  if (!lo.ok) return { ...base, subjectKey, kind: "hold", reason: lo.reason };
 
   // Role-span integrity: a surviving fact clause must have every content role
   // surface present and non-overlapping in its own text (REDTEAM3 P0). This is
@@ -564,19 +731,18 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, 
   // snacks" to leave the content noun unroled (hidden by EVENT_VOCAB) must HOLD,
   // not match an equally stripped source (REDTEAM3 token coverage).
   const hasText = (s?: string | null) => !!(s && s.trim());
-  const OBJECT_RELATIONS = new Set(["INCLUDES", "REQUIRES", "RECEIVES", "REPLACES", "HIRES", "LOCATED_AT", "HAS"]);
-  if (OBJECT_RELATIONS.has(relationId) && !hasText(roles.object)) return { ...base, kind: "hold", reason: "role span" };
-  if (relationId === "ROUTES_TO" && !hasText(roles.recipient)) return { ...base, kind: "hold", reason: "role span" };
-  if (relationId === "GIVES" && !hasText(roles.recipient)) return { ...base, kind: "hold", reason: "role span" };
+  const OBJECT_RELATIONS = new Set(["INCLUDES", "REQUIRES", "RECEIVES", "REPLACES", "HIRES", "LOCATED_AT", "HAS", "PROVIDES", "SUPPORTS"]);
+  if (OBJECT_RELATIONS.has(relationId) && !hasText(roles.object)) return { ...base, subjectKey, kind: "hold", reason: "role span" };
+  if (relationId === "ROUTES_TO" && !hasText(roles.recipient)) return { ...base, subjectKey, kind: "hold", reason: "role span" };
+  if (relationId === "GIVES" && !hasText(roles.recipient)) return { ...base, subjectKey, kind: "hold", reason: "role span" };
 
-  const si = spanIntegrity(sentenceText ?? text, roles);
-  if (!si.ok) return { ...base, kind: "hold", reason: si.reason };
-
-  // subject/object by frame (role order), honoring converse synonyms. Object and
-  // recipient nouns pass through light closed inflection (REDTEAM3 fix 5).
+  // subject/object by frame (role order). Object and recipient identity keep
+  // case and number; an alias resolves to its entity id.
   let subject = subjRes.canonical ?? "THIS_EVENT";
-  let object: string | null = roles.object ? normalizeNoun(resolveSubject(roles.object, policy).canonical ?? roles.object) : null;
-  let recipient: string | null = roles.recipient ? normalizeNoun(resolveSubject(roles.recipient, policy).canonical ?? roles.recipient) : null;
+  const atStart = (role: string) => spanOf(role)?.start === text.length - text.trimStart().length;
+  let object: string | null = objNoun ? nounCanon(objNoun.noun, policy, atStart("object")) : null;
+  let recipient: string | null = sc.reflexive ? subject : recNoun ? nounCanon(recNoun.noun, policy, atStart("recipient")) : null;
+  if ((object ?? "").startsWith("AMBIGUOUS:") || (recipient ?? "").startsWith("AMBIGUOUS:")) return { ...base, subjectKey, kind: "hold", reason: "ambiguous alias" };
   if (converse) {
     // converse synonym keeps the DECLARED order: subject stays the surface subject.
     // (handled by the stub placing surfaces in declared order)
@@ -602,7 +768,8 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, 
   }
   // LINK / material location: the link or location surface is the compared slot,
   // so "the link is on the event page" never matches a different destination.
-  if (relationId === "LINK" && roles.link) object = normalizeUrl(roles.link);
+  // The full URL (query and fragment kept) plus the material noun is the identity.
+  if (relationId === "LINK" && roles.link) object = `${material}@${normalizeUrl(roles.link)}`;
 
   const slots: Slots = {
     subject,
@@ -611,6 +778,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, 
     recipient,
     number: num,
     numberHigh: numHigh,
+    quant: quant.sort(),
     unit,
     comparator,
     negation,
@@ -621,7 +789,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, 
     modality,
     eventId: subjRes.orgWide ? "ORG_WIDE" : eventId,
   };
-  return { ...base, kind: "fact", slots };
+  return { ...base, subjectKey, kind: "fact", slots };
 }
 
 // Two fact siblings correct each other when they assert different values of the
@@ -670,10 +838,8 @@ export function applyTaint(clauses: TypedClause[]): TypedClause[] {
 }
 
 export function typeExtraction(ex: Extraction, eventId: string, policy: Policy): TypedClause[] {
-  const sentenceText = new Map<string, string>();
-  for (const c of ex.clauses) {
-    sentenceText.set(c.sentenceId, `${sentenceText.get(c.sentenceId) ?? ""} ${c.text}`.trim());
-  }
-  const typed = ex.clauses.map((c) => typeClause(c, eventId, policy, sentenceText.get(c.sentenceId)));
+  if (!ex || !Array.isArray(ex.clauses)) return [];
+  // each clause is typed against its OWN text only (never a joined sentence)
+  const typed = ex.clauses.map((c) => typeClause(c, eventId, policy));
   return applyTaint(typed);
 }

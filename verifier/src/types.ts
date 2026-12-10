@@ -65,8 +65,11 @@ export interface Slots {
   relation: string; // relation id
   object?: string | null;
   recipient?: string | null;
-  number?: number | null;
-  numberHigh?: number | null; // RANGE high end
+  number?: string | null; // exact reduced rational "n/d" (BigInt), never a JS Number
+  numberHigh?: string | null; // RANGE high end, same encoding
+  // Typed quantifier/determiner per noun role ("subject:ALL", "object:INDEF",
+  // "recipient:NONE"). Compared exactly; never dropped (REDTEAM4 A19-A35).
+  quant?: string[];
   unit?: string | null; // unit id, or "NONE"
   comparator?: Comparator;
   negation?: boolean;

@@ -6,6 +6,34 @@
 
 import type { Frame } from "./types.ts";
 
+// An identity-bearing role span (REDTEAM4 P0). start/end are UTF-16 offsets
+// into the OWNING clause's text (end exclusive); surface is the exact text
+// Nova claims sits there. The core checks bounds, case-sensitive slice
+// equality, whole-token boundaries and pairwise non-overlap. It never searches
+// for a surface and never deduplicates equal surfaces.
+export interface Span {
+  start: number;
+  end: number;
+  surface: string;
+}
+
+// The only role set the core reads. "implied" is legal for the subject alone
+// and only ever resolves to THIS_EVENT.
+export interface RoleSpans {
+  subject?: Span | "implied";
+  relationVerb?: Span;
+  object?: Span;
+  recipient?: Span;
+  value?: Span;
+  date?: Span;
+  link?: Span;
+  status?: Span;
+  topics?: Span[];
+  context?: Span[];
+}
+
+// Legacy string roles. Fixture builders still write these; the core IGNORES
+// them (a test stub turns them into spans, see test/build.ts).
 export interface Roles {
   subject?: string;
   relationVerb?: string;
@@ -28,7 +56,8 @@ export interface ExtractedClause {
   connector?: Connector; // how this clause joined its left sibling in the sentence
   kindHint?: "fact" | "framing"; // Nova's guess; code decides the real kind
   frame?: Frame;
-  roles?: Roles;
+  spans?: RoleSpans; // the only roles the core reads
+  roles?: Roles; // legacy, ignored by the core
   sourceFactHint?: string; // ignored by the matcher (a hint only)
 }
 

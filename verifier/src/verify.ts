@@ -5,6 +5,7 @@ import { randomBytes, createHash } from "node:crypto";
 import type { Slots, SourceFact, VerifyResult, ClaimResult, DatePart } from "./types.ts";
 import type { Extractor } from "./extractor.ts";
 import { typeExtraction, relationDef } from "./pipeline.ts";
+import { ratCmp, ratMulInt } from "./parse.ts";
 import type { Policy } from "./pipeline.ts";
 
 export interface SourceInput {
@@ -46,12 +47,17 @@ function instant(iso: string): number {
 // Duration in a single base unit: seconds (REDTEAM3 fix 4). second/minute/hour
 // convert exactly (1.5 hours = 90 minutes = 5400 seconds), never rounded. Any
 // other unit returns null and the literal unit+number comparison stands.
-const DURATION_FACTOR: Record<string, number> = { second: 1, minute: 60, hour: 3600 };
-function durationSeconds(s: Slots): number | null {
+// Exact rational seconds (REDTEAM4): number is a reduced BigInt fraction, so
+// the product is exact and equality is string equality of reduced forms.
+const DURATION_FACTOR: Record<string, bigint> = { second: 1n, minute: 60n, hour: 3600n };
+function durationSeconds(s: Slots): string | null {
   if (s.number === null || s.number === undefined) return null;
   const f = s.unit ? DURATION_FACTOR[s.unit] : undefined;
   if (f === undefined) return null;
-  return s.number * f;
+  return ratMulInt(s.number, f);
+}
+function quantKey(s: Slots): string {
+  return [...(s.quant ?? [])].sort().join(",");
 }
 
 function datesDiffer(a: DatePart | null | undefined, b: DatePart | null | undefined): boolean {
@@ -62,16 +68,16 @@ function datesDiffer(a: DatePart | null | undefined, b: DatePart | null | undefi
   return false;
 }
 
-interface Interval { lo: number; hi: number; loOpen: boolean; hiOpen: boolean; }
-const NEG_INF = -Infinity, POS_INF = Infinity;
+// Intervals over exact rationals; a null bound is unbounded (no Infinity).
+interface Interval { lo: string | null; hi: string | null; loOpen: boolean; hiOpen: boolean; }
 function intervalOf(s: Slots): Interval | null {
   if (s.number === null || s.number === undefined) return null;
   const n = s.number;
   switch (s.comparator) {
-    case "GT": return { lo: n, hi: POS_INF, loOpen: true, hiOpen: true };
-    case "GE": return { lo: n, hi: POS_INF, loOpen: false, hiOpen: true };
-    case "LT": return { lo: NEG_INF, hi: n, loOpen: true, hiOpen: true };
-    case "LE": return { lo: NEG_INF, hi: n, loOpen: true, hiOpen: false };
+    case "GT": return { lo: n, hi: null, loOpen: true, hiOpen: true };
+    case "GE": return { lo: n, hi: null, loOpen: false, hiOpen: true };
+    case "LT": return { lo: null, hi: n, loOpen: true, hiOpen: true };
+    case "LE": return { lo: null, hi: n, loOpen: true, hiOpen: false };
     case "RANGE": return { lo: n, hi: s.numberHigh ?? n, loOpen: false, hiOpen: false };
     // APPROX / NEAR_BELOW: treated as the point n for conflict.
     // shortcut: no band width defined, upgrade when the corpus needs fuzzy bands.
@@ -79,14 +85,23 @@ function intervalOf(s: Slots): Interval | null {
   }
 }
 function overlaps(a: Interval, b: Interval): boolean {
-  const lo = Math.max(a.lo, b.lo);
-  const hi = Math.min(a.hi, b.hi);
-  if (lo > hi) return false;
-  if (lo === hi) {
-    const loOpen = (a.lo === lo && a.loOpen) || (b.lo === lo && b.loOpen);
-    const hiOpen = (a.hi === hi && a.hiOpen) || (b.hi === hi && b.hiOpen);
-    return !(loOpen || hiOpen);
+  // the tighter lower bound and the tighter upper bound, with their openness
+  let lo: string | null = null, loOpen = true;
+  for (const x of [a, b]) {
+    if (x.lo === null) continue;
+    if (lo === null || ratCmp(x.lo, lo) > 0) { lo = x.lo; loOpen = x.loOpen; }
+    else if (ratCmp(x.lo, lo) === 0) loOpen = loOpen || x.loOpen;
   }
+  let hi: string | null = null, hiOpen = true;
+  for (const x of [a, b]) {
+    if (x.hi === null) continue;
+    if (hi === null || ratCmp(x.hi, hi) < 0) { hi = x.hi; hiOpen = x.hiOpen; }
+    else if (ratCmp(x.hi, hi) === 0) hiOpen = hiOpen || x.hiOpen;
+  }
+  if (lo === null || hi === null) return true;
+  const c = ratCmp(lo, hi);
+  if (c > 0) return false;
+  if (c === 0) return !(loOpen || hiOpen);
   return true;
 }
 
@@ -115,6 +130,7 @@ function diffSlots(d: Slots, f: Slots): string[] {
     if ((d.number ?? null) !== (f.number ?? null)) diffs.push("number");
   }
   if ((d.comparator ?? "EQ") !== (f.comparator ?? "EQ")) diffs.push("comparator");
+  if (quantKey(d) !== quantKey(f)) diffs.push("quantifier");
   if ((d.object ?? null) !== (f.object ?? null)) diffs.push("object");
   if ((d.recipient ?? null) !== (f.recipient ?? null)) diffs.push("recipient");
   if (!!d.negation !== !!f.negation) diffs.push("negation");
@@ -224,13 +240,53 @@ function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean): { verd
   return { verdict: "HOLD", reason: "no approved fact", differing: best, nearest: nearest?.sourceId };
 }
 
-function buildSourceFacts(input: CheckInput, extractor: Extractor): SourceFact[] {
+// Strict ISO-8601 approvedAt: a date, optionally a time with an explicit zone,
+// and a real calendar day. "not-a-time", "2027-99-99", "bad-date" all fail.
+export function validInstant(s: unknown): boolean {
+  if (typeof s !== "string") return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(s);
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1) return false;
+  const dim = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  if (d > dim) return false;
+  if (m[4] !== undefined && (Number(m[4]) > 23 || Number(m[5]) > 59 || Number(m[6] ?? 0) > 59)) return false;
+  return !Number.isNaN(Date.parse(s));
+}
+
+// REDTEAM4 invariant 5: lifecycle taint. A source we cannot order (bad
+// approvedAt) or a correction we cannot read (marked source that is empty,
+// unreduced, frame-less, or has any untypable clause) is never skipped. It
+// taints the subject it names, or the whole event when no subject is
+// readable, and every claim on a tainted key HOLDs. Stale facts are never
+// reused past an unreadable update.
+export type Taints = Set<string>;
+const taintKey = (eventId: string, subject: string) => `${eventId}|${subject}`;
+function isTainted(taints: Taints, d: Slots, draftEventId: string): boolean {
+  for (const ev of new Set([d.eventId ?? draftEventId, draftEventId])) {
+    if (taints.has(taintKey(ev, "*")) || taints.has(taintKey(ev, d.subject))) return true;
+  }
+  return false;
+}
+
+function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taints): SourceFact[] {
   const facts: SourceFact[] = [];
   for (const src of input.sources) {
     const ex = extractor.extractSource(src.text);
     const typed = typeExtraction(ex, src.eventId, input.policy);
     const marked = CORRECTION_MARKER.test(src.text);
-    const badTimestamp = Number.isNaN(Date.parse(src.approvedAt));
+    const badTimestamp = !validInstant(src.approvedAt);
+    if (!src.retired) {
+      const scopeOf = (t: { subjectKey?: string; slots?: Slots }) => t.slots?.subject ?? t.subjectKey ?? "*";
+      if (badTimestamp) {
+        if (typed.length === 0) taints.add(taintKey(src.eventId, "*"));
+        for (const t of typed) if (t.kind !== "framing") taints.add(taintKey(t.slots?.eventId ?? src.eventId, scopeOf(t)));
+      }
+      if (marked) {
+        if (!typed.some((t) => t.kind === "fact")) taints.add(taintKey(src.eventId, "*"));
+        for (const t of typed) if (t.kind === "hold") taints.add(taintKey(src.eventId, scopeOf(t)));
+      }
+    }
     for (const t of typed) {
       if (t.kind !== "fact" || !t.slots) continue; // framing/hold/unreduced support nothing
       facts.push({
@@ -252,7 +308,8 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor): SourceFact[]
 }
 
 export function verify(input: CheckInput, extractor: Extractor): VerifyResult {
-  const facts = buildSourceFacts(input, extractor);
+  const taints: Taints = new Set();
+  const facts = buildSourceFacts(input, extractor, taints);
   const draftEx = extractor.extractDraft(input.draft, input.eventId);
   const typed = typeExtraction(draftEx, input.eventId, input.policy);
 
@@ -280,7 +337,9 @@ export function verify(input: CheckInput, extractor: Extractor): VerifyResult {
       if (!holdReason) { holdReason = t.reason; }
       continue;
     }
-    const m = matchClaim(t.slots, facts, !!t.dependent);
+    const m = isTainted(taints, t.slots, input.eventId)
+      ? { verdict: "HOLD" as const, reason: "tainted source", differing: undefined, nearest: undefined }
+      : matchClaim(t.slots, facts, !!t.dependent);
     const ok = m.verdict === "CLEAR";
     claims.push({
       clauseId: t.clauseId, text: t.text, kind: "fact", ok, frame: undefined,

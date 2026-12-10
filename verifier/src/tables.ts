@@ -43,6 +43,10 @@ export const RELATIONS: RelationDef[] = [
   { id: "RECEIVES", synonyms: ["receive", "receives"] },
   { id: "REQUIRES", synonyms: ["need", "needs", "require", "requires"] },
   { id: "ROUTES_TO", synonyms: ["go", "goes", "go to", "goes to"] },
+  // REDTEAM4 usefulness: two more closed provision verbs real posts use. The
+  // object is a required, compared role (exact case, article and number).
+  { id: "PROVIDES", synonyms: ["provides", "provide", "offers", "offer"] },
+  { id: "SUPPORTS", synonyms: ["supports", "support"] },
 ];
 
 // Unit words -> unit id. NONE equals only NONE.
@@ -200,12 +204,9 @@ export const EVENT_VOCAB = new Set([
   "moves", "relocated", "relocate", "postponed", "postpone", "previously", "now",
   "still", "online", "ends", "end", "shown", "installs", "doors",
   "ticket", "tickets", "livestream",
-  // REDTEAM3 fix 6: closed list of material-link descriptor nouns. These name
-  // WHICH link ("the slides link", "the recording link") and carry no claim of
-  // their own, so the leftover rule skips them; the link destination is still
-  // the compared slot.
-  "slides", "slide", "recording", "recordings", "signup", "signups",
-  "handbook", "handbooks", "guide", "guides", "form", "forms", "agenda",
+  // REDTEAM4: material-link nouns (slides, recording, agenda, form ...) are NO
+  // LONGER skipped here. They are part of link identity (pipeline.ts
+  // MATERIAL_NOUNS) or must be covered by a role span.
   // REDTEAM3 fix 7: "Q and A" is an ordinary event-section word, not role-bearing.
   "q", "q&a", "qanda",
 ]);
@@ -243,7 +244,8 @@ export const FUNCTION_WORDS = new Set([
   "to", "of", "for", "with", "and", "or", "but", "as", "that", "this", "it",
   "our", "us", "we", "you", "your", "there", "here", "its", "their",
   "does", "do", // do-support auxiliaries (not tense-bearing)
-  "each", "every", "all",
+  // REDTEAM4: each/every/all removed. A quantifier is typed meaning (pipeline.ts
+  // DETERMINER / QUANT_WORDS) and is never skipped as a function word.
 ]);
 
 // Closed leading determiners stripped when normalising an object/recipient noun
