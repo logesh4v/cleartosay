@@ -91,6 +91,7 @@ export interface SourceFact {
   retired?: boolean;
   unreduced?: boolean; // supports nothing (too_complex / tainted / ambiguous)
   dependent?: boolean; // part of a coordinate structure: backs only a dependent claim
+  disjunct?: boolean; // an alternative in an "or" sentence: backs only a disjunct claim
   marked?: boolean; // the source statement carries a correction marker
   slots: Slots;
 }

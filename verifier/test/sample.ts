@@ -80,7 +80,7 @@ export const SAMPLE: Case[] = [
   post("Hall A has at least 100 seats.", ex(cl("Hall A has at least 100 seats", "F1", { subject: "Hall A", relationVerb: "has", value: "100 seats" })),
     [s("s", "Hall A has 100+ seats.", ex(cl("Hall A has 100+ seats", "F1", { subject: "Hall A", relationVerb: "has", value: "100+ seats" })))]),
   post("Join us in Hall B on 13 March 2027.",
-    ex(cl("Join us in Hall B", "F5", { relationVerb: "in", object: "Hall B" }, null, "s1"), cl("Join us on 13 March 2027", "F4", { relationVerb: "on", date: "13 March 2027" }, null, "s1")),
+    ex(cl("Join us in Hall B", "F5", { relationVerb: "in", object: "Hall B" }, null, "s1"), cl("on 13 March 2027", "F4", { relationVerb: "on", date: "13 March 2027" }, null, "s1")),
     [s("s1", "The session will be held in Hall B.", ex(cl("The session will be held in Hall B", "F5", { subject: "the session", relationVerb: "will be held in", object: "Hall B" }))),
      s("s2", "The session will be held on 13 March 2027.", ex(cl("The session will be held on 13 March 2027", "F4", { subject: "the session", relationVerb: "will be held on", date: "13 March 2027" })))]),
 

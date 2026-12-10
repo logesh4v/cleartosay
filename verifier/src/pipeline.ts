@@ -11,7 +11,7 @@ import {
   FRAMING_WORDS, FUNCTION_WORDS, ASSERTIVE_REPORT_VERBS, HEARSAY_REPORT_VERBS,
   HEDGE_LABELS, EVENT_VOCAB,
 } from "./tables.ts";
-import { parseNumber, parseDate, parseMoney, normalizeUrl } from "./parse.ts";
+import { parseNumber, parseDate, parseMoney, hasCurrencyMarker, normalizeUrl } from "./parse.ts";
 import type { DateOrder } from "./parse.ts";
 
 export interface Policy {
@@ -73,6 +73,7 @@ export interface TypedClause {
   slots?: Slots;
   sourceFactHint?: string;
   dependent?: boolean; // part of a coordinate structure: cannot back an independent claim
+  disjunct?: boolean; // its sentence joins clauses with "or" (raw-derived connector)
   hedge?: boolean; // carries an uncertainty label ("unconfirmed")
   subjectKey?: string; // resolved subject, when the spans were sound (lifecycle taint scope)
 }
@@ -177,7 +178,29 @@ function resolveSubject(raw: string, policy: Policy): SubjectRes {
   return { canonical: stripped, orgWide: false };
 }
 
-function normalizeAuthority(text: string, roles: NonNullable<ExtractedClause["roles"]>): { tags: AuthorityTag[]; phrases: string[] } {
+// REDTEAM5 invariant 3: every "only" occurrence is located by position and
+// scoped against this clause's own role spans. More than one occurrence, or
+// one whose scope is not one of the four fixed positions, is ambiguous and
+// HOLDs (RT5-A21, A22, A32, A33). Positions: directly before the subject span
+// (subject), directly before a context span that starts with "for" (context),
+// directly before the value span (number), or clause-final after every role
+// span (number, the legacy "80 seats only" / "badges only" tag).
+function onlyScope(text: string, list: NamedSpan[]): { target?: string; hold?: string } {
+  const occ = [...text.matchAll(/(?<![\p{L}\p{N}])only(?![\p{L}\p{N}])/giu)].map((m) => m.index!);
+  if (occ.length === 0) return {};
+  if (occ.length > 1) return { hold: "ambiguous only" };
+  const at = occ[0], after = at + 4;
+  const directlyBefore = (sp?: Span) => !!sp && sp.start >= after && /^\s+$/.test(text.slice(after, sp.start));
+  const find = (role: string) => list.filter((n) => n.role === role).map((n) => n.span);
+  if (find("context").some((sp) => directlyBefore(sp) && /^for\b/i.test(text.slice(sp.start, sp.end)))) return { target: "context" };
+  if (find("subject").some(directlyBefore)) return { target: "subject" };
+  if (find("value").some(directlyBefore)) return { target: "number" };
+  const lastEnd = Math.max(...list.map((n) => n.span.end), 0);
+  if (at >= lastEnd && /^[\s\p{P}]*$/u.test(text.slice(after))) return { target: "number" };
+  return { hold: "ambiguous only" };
+}
+
+function normalizeAuthority(text: string, list: NamedSpan[]): { tags: AuthorityTag[]; phrases: string[]; hold?: string } {
   const low = text.toLowerCase();
   const tags: AuthorityTag[] = [];
   const phrases: string[] = [];
@@ -186,15 +209,9 @@ function normalizeAuthority(text: string, roles: NonNullable<ExtractedClause["ro
     phrases.push(cue.phrase);
     let target = cue.defaultTarget ?? "self";
     if (cue.tag === "ONLY") {
-      // "only Hall B ..." restricts the subject; "only 80", "80 seats only"
-      // restrict the quantity; "only for X" restricts the context (REDTEAM A37).
-      const idxOnly = low.indexOf("only");
-      const subj = (roles.subject ?? "").toLowerCase();
-      const ctx = (roles.context ?? []).join(" ").toLowerCase();
-      const idxSubj = subj ? low.indexOf(subj) : -1;
-      if (ctx && low.indexOf("only for") >= 0) target = "context";
-      else if (idxSubj >= 0 && idxOnly < idxSubj) target = "subject";
-      else target = "number";
+      const os = onlyScope(text, list);
+      if (os.hold) return { tags: [], phrases: [], hold: os.hold };
+      target = os.target!;
     }
     tags.push({ tag: cue.tag, target });
   }
@@ -221,6 +238,108 @@ export function textUnsafe(t: string): boolean {
     if (/\p{N}/u.test(ch) && !/[0-9]/.test(ch)) return true;
   }
   return false;
+}
+
+// Raw-text safety (REDTEAM5 invariant 1): the same integrity check, run on the
+// whole RAW draft/source before any extraction is trusted, so a model cannot
+// launder an invisible joiner by returning a clean clause (RT5-A12, A13).
+// Line breaks and tabs are the only control characters a post may carry.
+export function rawUnsafe(raw: string): boolean {
+  return textUnsafe(raw.replace(/\r\n|[\n\r\t]/g, " "));
+}
+
+// ---------------------------------------------------------------------------
+// REDTEAM5 invariant 1: raw-text provenance and tiling. Every clause carries
+// start/end offsets into the RAW text. Code slices the raw text, requires
+// exact equality with the clause text and strictly increasing, non-overlapping
+// clauses. The gaps between clauses may hold only whitespace and punctuation
+// (\p{P}), plus, inside a sentence, at most one coordinator word; at a
+// sentence start of a SOURCE, one "Heading:" (reported to the caller). Any
+// other uncovered word, symbol or emoji fails the whole extraction. Sentence
+// identity (a terminator . ! ? or a line break in a gap) and every connector
+// are derived here from raw text; the extractor's sentenceId/connector are
+// overwritten and never read.
+// ---------------------------------------------------------------------------
+const CONNECTOR_WORDS = new Set(["and", "but", "or", "while", "whereas"]);
+export interface Provenance {
+  ok: boolean;
+  reason?: string;
+  clauses: ExtractedClause[]; // offsets verified, sentenceId/connector code-derived
+  headings: string[]; // lower-cased "Heading:" labels found at source sentence starts
+}
+const GAP_WORD = /[\p{L}\p{N}]+(?:['\u2019-][\p{L}\p{N}]+)*/gu;
+function gapParts(gap: string): { words: string[]; badChar: boolean; terminators: number[] } {
+  const words: string[] = [];
+  const terminators: number[] = [];
+  let badChar = false;
+  const stripped = gap.replace(GAP_WORD, (w) => { words.push(w); return " ".repeat(w.length); });
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (/\s/.test(ch)) { if (ch === "\n" || ch === "\r") terminators.push(i); continue; }
+    if (!/\p{P}/u.test(ch)) { badChar = true; continue; }
+    if (ch === "." || ch === "!" || ch === "?") terminators.push(i);
+  }
+  return { words, badChar, terminators };
+}
+// "Updated:", "Latest change:" at a sentence start; letters and spaces, <= 3 words.
+const HEADING = /^\s*([A-Za-z]+(?: [A-Za-z]+){0,2})\s*:\s*$/;
+export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "source"): Provenance {
+  const fail = (reason: string): Provenance => ({ ok: false, reason, clauses: [], headings: [] });
+  if (typeof raw !== "string") return fail("provenance");
+  if (!ex || !Array.isArray(ex.clauses)) return fail("provenance");
+  if (ex.clauses.length === 0) return raw.trim() ? fail("provenance") : { ok: true, clauses: [], headings: [] };
+  let prevEnd = 0;
+  let sentence = 0;
+  const headings: string[] = [];
+  const out: ExtractedClause[] = [];
+  for (let k = 0; k <= ex.clauses.length; k++) {
+    const c = ex.clauses[k];
+    let start = raw.length;
+    if (c) {
+      const { start: s, end: e, text } = c;
+      if (!Number.isInteger(s) || !Number.isInteger(e) || typeof text !== "string") return fail("provenance");
+      if (s! < prevEnd || e! <= s! || e! > raw.length) return fail("provenance");
+      if (raw.slice(s, e) !== text) return fail("provenance");
+      start = s!;
+    }
+    const gap = raw.slice(prevEnd, start);
+    const g = gapParts(gap);
+    if (g.badChar) return fail("provenance");
+    const first = k === 0;
+    const last = !c;
+    let connector: ExtractedClause["connector"] = null;
+    if (first || g.terminators.length > 0) {
+      // words before the last terminator belong to no clause
+      const lastTerm = g.terminators.length ? g.terminators[g.terminators.length - 1] : -1;
+      const before = gap.slice(0, lastTerm + 1), after = gap.slice(lastTerm + 1);
+      if (gapParts(before).words.length > 0) return fail("provenance");
+      if (last) { if (gapParts(after).words.length > 0) return fail("provenance"); break; }
+      if (!first) sentence++;
+      if (gapParts(after).words.length > 0) {
+        const h = HEADING.exec(after);
+        if (!h || side !== "source") return fail("provenance");
+        headings.push(h[1].toLowerCase());
+      }
+    } else if (last) {
+      if (g.words.length > 0) return fail("provenance");
+      break;
+    } else {
+      if (g.words.length > 1) return fail("provenance");
+      if (g.words.length === 1) {
+        const w = g.words[0].toLowerCase();
+        if (!CONNECTOR_WORDS.has(w)) return fail("provenance");
+        connector = w as ExtractedClause["connector"];
+      } else if (gap.includes(";")) connector = ";";
+      else if (gap.includes(":")) connector = ":";
+      else if (/[-\u2013\u2014]/.test(gap)) connector = "-";
+    }
+    // a coordinator inside the clause text at its start is the same connector
+    const lead = (c!.text.trimStart().match(/^[A-Za-z]+/) ?? [""])[0].toLowerCase();
+    if (connector === null && !first && CONNECTOR_WORDS.has(lead)) connector = lead as ExtractedClause["connector"];
+    out.push({ ...c!, sentenceId: `raw-s${sentence}`, connector });
+    prevEnd = c!.end!;
+  }
+  return { ok: true, clauses: out, headings };
 }
 
 // ---------------------------------------------------------------------------
@@ -264,12 +383,24 @@ interface SpanCheck {
   implied: boolean; // subject implied (THIS_EVENT only)
   reflexive: boolean; // recipient is the subject span itself
 }
-function checkSpans(text: string, spans: RoleSpans | undefined): SpanCheck {
+// Frames whose schema has an implied THIS_EVENT subject: a bare date (F4),
+// place (F5), topic enumeration (F10), link (F11) or fragment (F12). A verb
+// frame such as F6
+// "<subj> includes <obj>" never does, so "Workshop includes lunch" with no
+// subject span HOLDs.
+export const IMPLIED_SUBJECT_FRAMES = new Set(["F4", "F5", "F10", "F11", "F12"]);
+function checkSpans(text: string, spans: RoleSpans | undefined, frame?: string): SpanCheck {
   const fail = (reason: string): SpanCheck => ({ ok: false, reason, roles: {}, list: [], implied: false, reflexive: false });
   if (!spans || typeof spans !== "object") return fail("role span");
   const list: NamedSpan[] = [];
   const single = ["relationVerb", "object", "recipient", "value", "date", "link", "status"] as const;
-  let implied = spans.subject === undefined || spans.subject === "implied";
+  // REDTEAM5 invariant 2: an absent subject field is not evidence of anything
+  // and HOLDs (RT5-A17/A18). Only the explicit "implied" marker can resolve to
+  // THIS_EVENT, and only on a frame whose schema allows an implied subject
+  // (checked in typeClause).
+  if (spans.subject === undefined || spans.subject === null) return fail(frame === "F7" ? "no agent" : "missing subject");
+  if (spans.subject === "implied" && !IMPLIED_SUBJECT_FRAMES.has(frame ?? "")) return fail("missing subject");
+  const implied = spans.subject === "implied";
   if (!implied) list.push({ role: "subject", span: spans.subject as Span });
   for (const k of single) if (spans[k] !== undefined) list.push({ role: k, span: spans[k] as Span });
   for (const k of ["topics", "context"] as const) {
@@ -559,7 +690,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (!c.frame) return { ...base, kind: "hold", reason: "no frame" };
 
   // Identity-bearing spans: every role surface is read from this clause's text.
-  const sc = checkSpans(text, c.spans);
+  const sc = checkSpans(text, c.spans, c.frame);
   if (!sc.ok) return { ...base, kind: "hold", reason: sc.reason };
   const roles = sc.roles;
 
@@ -623,20 +754,28 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   let numHigh: string | null = null;
   let unit: string | null = null;
   if (roles.value) {
+    // REDTEAM5 invariant 4: anchored whole-surface value grammars. A surface
+    // with any currency marker is money and must match the money grammar
+    // exactly (one currency, one strict amount, nothing else) or HOLD; it never
+    // falls through to the quantity path (RT5-A36-A38, A43, A44).
     const money = parseMoney(roles.value);
     if (money.value !== null && money.unit) {
       num = money.value;
       unit = money.unit;
+    } else if (hasCurrencyMarker(roles.value)) {
+      return { ...base, subjectKey, kind: "hold", reason: "unparsed value" };
     } else {
-      // split off the unit word(s), preserving decimal and comma structure in the
-      // numeric portion (destroying "." turned 1.5 into 15 - REDTEAM A08).
+      // Quantity/duration: NUMBER [UNIT], anchored. The number is every token
+      // before the unit and must parse whole; at most ONE unit token, and it
+      // must be the last token (RT5-A39-A42: "1 hour minutes", "1 hour hour").
+      // Decimal and comma structure is preserved (REDTEAM A08).
       const vtoks = roles.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const numWords: string[] = [];
-      for (const w of vtoks) {
-        const bare = w.replace(/[.,;:!?()"]+$/, "");
-        if (UNITS[w] || UNITS[bare]) unit = UNITS[w] ?? UNITS[bare];
-        else numWords.push(w);
+      const unitAt = vtoks.map((w, i) => (UNITS[w] ? i : -1)).filter((i) => i >= 0);
+      if (unitAt.length > 1 || (unitAt.length === 1 && unitAt[0] !== vtoks.length - 1)) {
+        return { ...base, subjectKey, kind: "hold", reason: "unparsed value" };
       }
+      if (unitAt.length === 1) unit = UNITS[vtoks[vtoks.length - 1]];
+      const numWords = unitAt.length === 1 ? vtoks.slice(0, -1) : vtoks;
       const numText = numWords.join(" ").replace(/\+$/, "");
       const np = parseNumber(numText);
       if (np.relative) return { ...base, subjectKey, kind: "hold", reason: "relative number" };
@@ -686,7 +825,8 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   for (const a of [...FUTURE_AUX, ...PAST_AUX]) if (hasWord(text, a)) consumedCues.push(a);
 
   // authority / context scope
-  const authRes = normalizeAuthority(text, roles);
+  const authRes = normalizeAuthority(text, sc.list);
+  if (authRes.hold) return { ...base, subjectKey, kind: "hold", reason: authRes.hold };
   const authority = authRes.tags;
   for (const p of authRes.phrases) consumedCues.push(p);
   // a code-derived condition ("when registration closes") is a compared context
@@ -820,8 +960,10 @@ export function applyTaint(clauses: TypedClause[]): TypedClause[] {
     bySentence.set(c.sentenceId, arr);
   }
   const dependent = new Set<string>();
+  const disjunct = new Set<string>();
   for (const arr of bySentence.values()) {
     if (arr.length < 2) continue;
+    if (arr.some((c) => c.connector === "or")) for (const c of arr) disjunct.add(c.clauseId);
     const hasUnreduced = arr.some((c) => c.kind === "hold");
     const hasHedge = arr.some((c) => c.hedge);
     const facts = arr.filter((c) => c.kind === "fact");
@@ -834,7 +976,11 @@ export function applyTaint(clauses: TypedClause[]): TypedClause[] {
       if (dep) dependent.add(f.clauseId);
     }
   }
-  return clauses.map((c) => (dependent.has(c.clauseId) ? { ...c, dependent: true } : c));
+  return clauses.map((c) => ({
+    ...c,
+    ...(dependent.has(c.clauseId) ? { dependent: true } : {}),
+    ...(disjunct.has(c.clauseId) ? { disjunct: true } : {}),
+  }));
 }
 
 export function typeExtraction(ex: Extraction, eventId: string, policy: Policy): TypedClause[] {

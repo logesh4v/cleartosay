@@ -5,6 +5,7 @@ import { RELATIONS } from "../src/tables.ts";
 import type { Frame } from "../src/types.ts";
 import { StubExtractor } from "../src/extractor.ts";
 import type { Policy } from "../src/pipeline.ts";
+import { IMPLIED_SUBJECT_FRAMES } from "../src/pipeline.ts";
 import { verify } from "../src/verify.ts";
 import type { SourceInput } from "../src/verify.ts";
 
@@ -39,8 +40,13 @@ function spanFor(text: string, s: string): Span {
   return i < 0 ? { start: -1, end: -1, surface: s } : { start: i, end: i + s.length, surface: s };
 }
 const EVENT_SUBJECTS = new Set(["the event", "this event", "the meetup", "our meetup", "the session", "the workshop", "the conference"]);
-export function spansFromRoles(text: string, roles: Roles): RoleSpans {
+export function spansFromRoles(text: string, roles: Roles, frame?: Frame): RoleSpans {
   const sp: RoleSpans = {};
+  // A fixture that names no subject on a frame whose schema has an implied
+  // event subject (F4/F5/F11/F12: "Join us at Hall B", "Sold out") gets the
+  // explicit "implied" marker a span model emits for such a frame. On any
+  // other frame the subject stays absent and the core HOLDs (REDTEAM5 inv 2).
+  if (roles.subject === undefined && frame && IMPLIED_SUBJECT_FRAMES.has(frame)) sp.subject = "implied";
   if (roles.relationVerb !== undefined) {
     let v = spanFor(text, roles.relationVerb);
     if (v.start < 0) {
@@ -76,7 +82,7 @@ export function spansFromRoles(text: string, roles: Roles): RoleSpans {
 
 let gid = 0;
 export function cl(text: string, frame: Frame, roles: Roles, connector: Connector = null, sentenceId = "s1"): ExtractedClause {
-  return { clauseId: `c${++gid}`, sentenceId, text, frame, spans: spansFromRoles(text, roles), connector };
+  return { clauseId: `c${++gid}`, sentenceId, text, frame, spans: spansFromRoles(text, roles, frame), connector };
 }
 export function framing(text: string, sentenceId = "s1"): ExtractedClause {
   return { clauseId: `c${++gid}`, sentenceId, text, kindHint: "framing" };
@@ -92,6 +98,8 @@ export interface SrcSpec {
   retired?: boolean;
   text: string;
   ex: Extraction;
+  lifecycle?: "active" | "correction";
+  supersedes?: string[];
 }
 
 export interface Case {
@@ -126,6 +134,7 @@ export function runCase(c: Case) {
   const extractor = new StubExtractor(table);
   const sources: SourceInput[] = c.sources.map((s) => ({
     sourceId: s.sourceId, eventId: s.eventId, approvedAt: s.approvedAt, retired: s.retired, text: s.text,
+    lifecycle: s.lifecycle, supersedes: s.supersedes,
   }));
   return verify({ draft: c.draftText, eventId: c.eventId, sources, policy: c.policy ?? defaultPolicy() }, extractor);
 }

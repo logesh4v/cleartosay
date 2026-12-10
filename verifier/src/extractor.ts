@@ -51,9 +51,15 @@ export type Connector = ";" | ":" | "-" | "and" | "but" | "or" | "while" | "wher
 
 export interface ExtractedClause {
   clauseId: string;
-  sentenceId: string;
+  // Raw-text provenance (REDTEAM5 invariant 1): UTF-16 offsets of this clause
+  // in the RAW draft/source string handed to the extractor (end exclusive).
+  // The core slices the raw text itself and requires exact equality with
+  // `text`, in order, tiling every raw sentence. Missing or wrong => HOLD.
+  start?: number;
+  end?: number;
+  sentenceId: string; // ignored: the core derives sentence identity from raw text
   text: string; // the raw clause text; code re-scans it
-  connector?: Connector; // how this clause joined its left sibling in the sentence
+  connector?: Connector; // ignored: the core derives the connector from raw text
   kindHint?: "fact" | "framing"; // Nova's guess; code decides the real kind
   frame?: Frame;
   spans?: RoleSpans; // the only roles the core reads
@@ -85,6 +91,30 @@ export class StubExtractor implements Extractor {
   private lookup(text: string): Extraction {
     const hit = this.byText.get(text.trim());
     if (!hit) throw new Error(`StubExtractor: no proposal for text:\n${text}`);
-    return hit;
+    return withRawOffsets(text, hit);
   }
+}
+
+// Test-double stand-in for the offsets a span-returning model emits. A clause
+// that already carries start/end keeps them untouched. Otherwise each clause
+// takes the first exact (case-sensitive) occurrence of its text at or after
+// the previous clause's end, the way an honest model points at what it read.
+// A clause whose text is not in the raw string (reworded, fabricated,
+// substituted) gets -1/-1, which the core rejects. Fixtures are never mutated:
+// one fixture extraction is often replayed against different raw texts.
+export function withRawOffsets(raw: string, ex: Extraction): Extraction {
+  if (!ex || !Array.isArray(ex.clauses)) return ex;
+  let cursor = 0;
+  const clauses = ex.clauses.map((c) => {
+    if (Number.isInteger(c.start) && Number.isInteger(c.end)) {
+      cursor = Math.max(cursor, c.end!);
+      return { ...c };
+    }
+    const t = typeof c.text === "string" ? c.text : "";
+    const i = t ? raw.indexOf(t, cursor) : -1;
+    if (i < 0) return { ...c, start: -1, end: -1 };
+    cursor = i + t.length;
+    return { ...c, start: i, end: i + t.length };
+  });
+  return { ...ex, clauses };
 }

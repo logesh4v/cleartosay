@@ -369,49 +369,44 @@ function parseStrictDigits(tok: string): string | null {
   return decimalRat(t);
 }
 
-// Currency words -> id. Only this closed allowlist is honoured; EUR/GBP/SGD/BRL
-// and any other code or symbol are unknown and make the surface not-money, so
-// the caller fails closed (REDTEAM2 A23-A27).
-const WORD_CURRENCY: { re: RegExp; id: string }[] = [
-  { re: /\b(inr|rs|rupee|rupees)\b/, id: "INR" },
-  { re: /\bcanadian\b|\bcad\b/, id: "CAD" },
-  { re: /\baustralian\b|\baud\b/, id: "AUD" },
-  { re: /\busd\b|\bus dollars?\b/, id: "USD" },
-];
+// Any currency marker at all: the surface is then money-only (REDTEAM5 inv 4).
+// EUR/GBP/SGD and any other code or symbol are flagged here but unknown to
+// parseMoney, so the caller fails closed (REDTEAM2 A23-A27).
+export function hasCurrencyMarker(surface: string): boolean {
+  const low = surface.toLowerCase();
+  return /[$₹€£¥]/.test(low) || /\b(inr|rs|rupees?|usd|cad|aud|eur|gbp|sgd|dollars?|euros?|pounds?)\b/.test(low);
+}
 
 // "Rs 500", "INR 500", "₹ 500", "USD 500", "500 Canadian dollars", "A$25".
-// Validates the whole surface: one recognised currency and a strict amount. A
-// sign, an unknown or ambiguous currency, or a malformed amount => not money
-// (value/unit null), and the caller then holds the draft.
+// REDTEAM5 invariant 4: the whole surface must be exactly CURRENCY AMOUNT or
+// AMOUNT CURRENCY, with AMOUNT one strict digit token. No other word, no
+// second number, no split digits ("INR 5 00", "INR five 500", "USD 5 seats 00").
+const MONEY_PREFIX: Record<string, string> = {
+  inr: "INR", rs: "INR", "rs.": "INR", "₹": "INR",
+  usd: "USD", "us$": "USD", $: "USD",
+  cad: "CAD", "c$": "CAD", "ca$": "CAD",
+  aud: "AUD", "a$": "AUD", "au$": "AUD",
+};
+const MONEY_SUFFIX: Record<string, string> = {
+  inr: "INR", rupee: "INR", rupees: "INR",
+  usd: "USD", dollar: "USD", dollars: "USD", "us dollar": "USD", "us dollars": "USD",
+  cad: "CAD", "canadian dollar": "CAD", "canadian dollars": "CAD",
+  aud: "AUD", "australian dollar": "AUD", "australian dollars": "AUD",
+};
+const MONEY_PREFIX_RE = /^(inr|rs\.?|usd|cad|aud|us\$|ca\$|au\$|c\$|a\$|\$|₹)\s?([\d.,]+)$/;
+const MONEY_SUFFIX_RE = /^([\d.,]+)\s+(inr|rupees?|usd|cad|aud|(?:us |canadian |australian )?dollars?)$/;
 export function parseMoney(surface: string): MoneyParse {
   const low = surface.trim().toLowerCase();
-  if (!low) return { value: null, unit: null };
-  if (/[+\-]/.test(low)) return { value: null, unit: null }; // signs are not valid
-
-  const found = new Set<string>();
-  // a '$' is classified by the letters immediately before it (us$ / a$ / c$ ...);
-  // letters AFTER it ("$ca500") or an unknown prefix ("r$") make it ambiguous.
-  const dollar = low.indexOf("$");
-  if (dollar >= 0) {
-    const prefix = (low.slice(0, dollar).match(/[a-z]+$/) ?? [""])[0];
-    if (prefix === "") found.add("USD");
-    else if (prefix === "us") found.add("USD");
-    else if (prefix === "a" || prefix === "au") found.add("AUD");
-    else if (prefix === "c" || prefix === "ca") found.add("CAD");
-    else found.add("__UNKNOWN__");
-    if (/\$[a-z]/.test(low)) found.add("__UNKNOWN__");
-  }
-  if (low.includes("₹")) found.add("INR");
-  if (/[€£]/.test(low)) found.add("__UNKNOWN__");
-  for (const w of WORD_CURRENCY) if (w.re.test(low)) found.add(w.id);
-  if (found.size === 0 && /\bdollars?\b/.test(low)) found.add("USD");
-
-  if (found.size !== 1) return { value: null, unit: null }; // none, ambiguous, or mixed
-  const unit = [...found][0];
-  if (unit === "__UNKNOWN__") return { value: null, unit: null };
-
-  const amount = parseStrictDigits(low.replace(/[^\d.,]/g, ""));
-  if (amount === null) return { value: null, unit: null };
+  const none = { value: null, unit: null };
+  if (!low) return none;
+  const p = MONEY_PREFIX_RE.exec(low);
+  const s = p ? null : MONEY_SUFFIX_RE.exec(low);
+  // a word currency glued to its amount ("inr500") is not the written grammar
+  if (p && /^[a-z]+$/.test(p[1]) && !/\s/.test(low.slice(p[1].length, p[1].length + 1))) return none;
+  const unit = p ? MONEY_PREFIX[p[1]] : s ? MONEY_SUFFIX[s[2]] : undefined;
+  if (!unit) return none;
+  const amount = parseStrictDigits(p ? p[2] : s![1]);
+  if (amount === null) return none;
   return { value: amount, unit };
 }
 

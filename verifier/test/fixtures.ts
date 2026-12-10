@@ -150,7 +150,7 @@ export const CLEAR_NAMED: Case[] = [
   mk("FR1", "CLEAR", "Free entry.", ex(cl("Free entry", "F9", { subject: "entry", status: "free" })),
     [src("s", "Entry is free.", ex(cl("Entry is free", "F9", { subject: "entry", status: "free" })))]),
   mk("TN4", "CLEAR", "Join us in Hall B on 13 March 2027.",
-    ex(cl("Join us in Hall B", "F5", { relationVerb: "in", object: "Hall B" }, null, "s1"), cl("Join us on 13 March 2027", "F4", { relationVerb: "on", date: "13 March 2027" }, null, "s1")),
+    ex(cl("Join us in Hall B", "F5", { relationVerb: "in", object: "Hall B" }, null, "s1"), cl("on 13 March 2027", "F4", { relationVerb: "on", date: "13 March 2027" }, null, "s1")),
     [src("s1", "The session will be held in Hall B.", ex(cl("The session will be held in Hall B", "F5", { subject: "the session", relationVerb: "will be held in", object: "Hall B" }))),
      src("s2", "The session will be held on 13 March 2027.", ex(cl("The session will be held on 13 March 2027", "F4", { subject: "the session", relationVerb: "will be held on", date: "13 March 2027" })))]),
   mk("K7c", "CLEAR", "Hall B has 80 seats.", ex(cl("Hall B has 80 seats", "F1", { subject: "Hall B", relationVerb: "has", value: "80 seats" })),

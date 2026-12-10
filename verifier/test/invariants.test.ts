@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { verify } from "../src/verify.ts";
-import { StubExtractor } from "../src/extractor.ts";
+import { StubExtractor, withRawOffsets } from "../src/extractor.ts";
 import type { Extraction, ExtractedClause, RoleSpans, Span } from "../src/extractor.ts";
 import type { Frame } from "../src/types.ts";
 import { parseNumber, ratCmp, ratKey } from "../src/parse.ts";
@@ -32,7 +32,8 @@ function run(draft: string, draftEx: Extraction, sources: Src[]) {
   const srcTable: Record<string, Extraction> = {};
   for (const s of sources) srcTable[s.text] = s.ex;
   const sourceSide = new StubExtractor(srcTable);
-  const extractor = { extractDraft: () => draftEx, extractSource: (t: string) => sourceSide.extractSource(t) };
+  // the draft side gets raw offsets the same way the stub gives the source side
+  const extractor = { extractDraft: () => withRawOffsets(draft, draftEx), extractSource: (t: string) => sourceSide.extractSource(t) };
   return verify({
     draft, eventId: E, policy: POLICY,
     sources: sources.map((s, i) => ({ sourceId: `src${i}`, eventId: E, approvedAt: s.approvedAt ?? "2027-05-01", text: s.text })),

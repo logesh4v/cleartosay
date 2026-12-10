@@ -4,7 +4,7 @@
 import { randomBytes, createHash } from "node:crypto";
 import type { Slots, SourceFact, VerifyResult, ClaimResult, DatePart } from "./types.ts";
 import type { Extractor } from "./extractor.ts";
-import { typeExtraction, relationDef } from "./pipeline.ts";
+import { typeExtraction, relationDef, bindProvenance, rawUnsafe } from "./pipeline.ts";
 import { ratCmp, ratMulInt } from "./parse.ts";
 import type { Policy } from "./pipeline.ts";
 
@@ -14,6 +14,13 @@ export interface SourceInput {
   approvedAt: string; // ISO; newer supersedes
   retired?: boolean;
   text: string;
+  // REDTEAM5 invariant 5: trusted lifecycle metadata, set by the admin when the
+  // source is approved (never by the extractor or the source text). This is
+  // the primary correction signal; lexical headings are only a backup.
+  // "correction" marks the source as an update; supersedes names the source
+  // ids it replaces, whose facts are then retired wholesale.
+  lifecycle?: "active" | "correction";
+  supersedes?: string[];
 }
 
 export interface CheckInput {
@@ -169,7 +176,22 @@ function isCancellation(s: Slots): boolean {
 // An explicit correction marker in the newer statement. Two library facts that
 // merely disagree (no marker) stay a CONFLICT (spec K1/K6/K7); a marked newer
 // statement is a correction that quarantines the stale fact.
-const CORRECTION_MARKER = /\b(no longer|previously|now|rescheduled|moved|relocated|postponed|cancelled|canceled|correction|corrected|updated|revised|instead)\b/i;
+const CORRECTION_MARKER = /\b(no longer|previously|now|rescheduled|moved|relocated|postponed|cancelled|canceled|corrections?|corrected|correcting|updated?|updates|revised|revisions?|amended|amendments?|changed|changes?|errat(?:um|a)|instead)\b/i;
+
+// Backup lexical signal (REDTEAM5 invariant 5): a "Heading:" at any sentence
+// start of a source. A known correction heading marks the source; ANY other
+// heading is unknown and taints the event (fail closed), so a new spelling
+// ("Erratum", "Latest change") can never leave a stale fact usable.
+const KNOWN_HEADINGS = new Set([
+  "update", "updated", "updates", "latest update", "correction", "corrected", "corrections",
+  "revised", "revision", "amendment", "amended", "changed", "change", "changes",
+  "latest change", "erratum", "errata", "rescheduled", "postponed", "moved",
+  "cancelled", "canceled",
+]);
+const RAW_HEADING = /(?:^|[.!?]\s+|[\r\n]+)\s*([A-Za-z]+(?: [A-Za-z]+){0,2})\s*:(?=\s|$)/g;
+function rawHeadings(raw: string): string[] {
+  return [...raw.matchAll(RAW_HEADING)].map((m) => m[1].toLowerCase());
+}
 
 // Cross-source lifecycle (brief pt 3): a newer MARKED source fact that conflicts
 // with an older one for the same subject+relation retires the older, so a
@@ -186,7 +208,7 @@ function retireSuperseded(facts: SourceFact[]): void {
   }
 }
 
-function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean): { verdict: "CLEAR" | "HOLD"; reason?: string; differing?: string[]; nearest?: string } {
+function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean, isDisjunct = false): { verdict: "CLEAR" | "HOLD"; reason?: string; differing?: string[]; nearest?: string } {
   // a cancelled event blocks any scheduled (date/venue/time) claim about it
   if (scheduled(d.relation)) {
     const cancels = facts.filter((f) => !f.retired && isCancellation(f.slots) && subjectMatch(d, f.slots));
@@ -194,7 +216,10 @@ function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean): { verd
   }
   // an independent claim needs an independent source fact; a dependent claim (part
   // of a coordinate structure) may also be backed by a dependent source fact.
-  const usable = facts.filter((f) => !f.retired && !f.unreduced && (isDependent || !f.dependent));
+  // A disjunct ("Hall A has 80 seats or Hall B has 120 seats") asserts an
+  // alternative, not either fact, so only a disjunct source fact backs it
+  // (REDTEAM5 A06/A15, where two independent facts backed an "or" draft).
+  const usable = facts.filter((f) => !f.retired && !f.unreduced && (isDependent || !f.dependent) && (!isDisjunct || !!f.disjunct));
   const K = usable.filter((f) => subjectMatch(d, f.slots) && d.relation === f.slots.relation);
   const matches = K.filter((f) => diffSlots(d, f.slots).length === 0);
   // A disjunction alternative ("Hall A or Hall B") is not a conflicting assertion,
@@ -271,10 +296,25 @@ function isTainted(taints: Taints, d: Slots, draftEventId: string): boolean {
 
 function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taints): SourceFact[] {
   const facts: SourceFact[] = [];
+  const supersededIds = new Set<string>();
   for (const src of input.sources) {
-    const ex = extractor.extractSource(src.text);
-    const typed = typeExtraction(ex, src.eventId, input.policy);
-    const marked = CORRECTION_MARKER.test(src.text);
+    // Raw-text safety runs before the extraction is trusted at all.
+    const unsafe = rawUnsafe(src.text);
+    const prov = unsafe ? null : bindProvenance(extractor.extractSource(src.text), src.text, "source");
+    const headings = [...rawHeadings(src.text), ...(prov?.headings ?? [])];
+    const unknownHeading = headings.some((h) => !KNOWN_HEADINGS.has(h));
+    // trusted metadata first, lexical marker and known heading as backup
+    const marked = src.lifecycle === "correction" || (src.supersedes?.length ?? 0) > 0
+      || CORRECTION_MARKER.test(src.text) || headings.some((h) => KNOWN_HEADINGS.has(h));
+    // An unsafe, unbound (offsets/tiling failed) or unknown-heading source is
+    // unreadable: it backs nothing and taints its whole event, so a stale fact
+    // is never reused past it (REDTEAM5 A04, A05, A13, A51-A55, A60).
+    if (unsafe || !prov || !prov.ok || unknownHeading) {
+      if (!src.retired) taints.add(taintKey(src.eventId, "*"));
+      continue;
+    }
+    if (!src.retired) for (const id of src.supersedes ?? []) supersededIds.add(id);
+    const typed = typeExtraction({ clauses: prov.clauses }, src.eventId, input.policy);
     const badTimestamp = !validInstant(src.approvedAt);
     if (!src.retired) {
       const scopeOf = (t: { subjectKey?: string; slots?: Slots }) => t.slots?.subject ?? t.subjectKey ?? "*";
@@ -298,11 +338,14 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taint
         badTimestamp,
         retired: src.retired,
         dependent: t.dependent,
+        disjunct: t.disjunct,
         marked,
         slots: t.slots,
       });
     }
   }
+  // trusted supersedes metadata retires the named sources wholesale
+  for (const f of facts) if (supersededIds.has(f.sourceId)) f.retired = true;
   retireSuperseded(facts);
   return facts;
 }
@@ -310,17 +353,20 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taint
 export function verify(input: CheckInput, extractor: Extractor): VerifyResult {
   const taints: Taints = new Set();
   const facts = buildSourceFacts(input, extractor, taints);
-  const draftEx = extractor.extractDraft(input.draft, input.eventId);
-  const typed = typeExtraction(draftEx, input.eventId, input.policy);
+  const holdAll = (reason: string): VerifyResult => ({
+    verdict: "HOLD", reason, claims: [],
+    versionId: randomBytes(32).toString("hex"),
+    draftHash: createHash("sha256").update(input.draft, "utf8").digest("hex"),
+  });
+  // Raw draft safety before the extraction is trusted (REDTEAM5 A12).
+  if (rawUnsafe(input.draft)) return holdAll("unsafe text");
+  // Every draft clause must be bound to, and together tile, the raw draft.
+  const prov = bindProvenance(extractor.extractDraft(input.draft, input.eventId), input.draft, "draft");
+  if (!prov.ok) return holdAll(prov.reason ?? "provenance");
+  const typed = typeExtraction({ clauses: prov.clauses }, input.eventId, input.policy);
 
   // A non-empty draft that the extractor mapped to nothing is uncovered => HOLD.
-  if (typed.length === 0 && input.draft.trim().length > 0) {
-    return {
-      verdict: "HOLD", reason: "no approved fact", claims: [],
-      versionId: randomBytes(32).toString("hex"),
-      draftHash: createHash("sha256").update(input.draft, "utf8").digest("hex"),
-    };
-  }
+  if (typed.length === 0 && input.draft.trim().length > 0) return holdAll("no approved fact");
 
   const claims: ClaimResult[] = [];
   let holdReason: string | undefined;
@@ -339,7 +385,7 @@ export function verify(input: CheckInput, extractor: Extractor): VerifyResult {
     }
     const m = isTainted(taints, t.slots, input.eventId)
       ? { verdict: "HOLD" as const, reason: "tainted source", differing: undefined, nearest: undefined }
-      : matchClaim(t.slots, facts, !!t.dependent);
+      : matchClaim(t.slots, facts, !!t.dependent, !!t.disjunct);
     const ok = m.verdict === "CLEAR";
     claims.push({
       clauseId: t.clauseId, text: t.text, kind: "fact", ok, frame: undefined,
