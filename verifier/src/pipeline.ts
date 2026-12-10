@@ -45,6 +45,20 @@ const GENERIC_SUBJECT_NOUNS = new Set([
   "talk", "room", "team", "sponsor", "doors", "snacks", "parking", "access",
 ]);
 
+// Closed STATUS vocabulary (REDTEAM2 pt 5). An F9 status adjective is only a
+// checkable claim when it maps to one of these canonical values; every other
+// word ("pending", "available", "reopened", "paid", a name) is unknown and the
+// clause fails closed. Both US "canceled" and UK "cancelled" are cancellation.
+const STATUS_VOCAB: Record<string, string> = {
+  free: "FREE", open: "OPEN", full: "FULL",
+  "sold out": "SOLD_OUT", soldout: "SOLD_OUT",
+  cancelled: "CANCELLED", canceled: "CANCELLED",
+  confirmed: "CONFIRMED", official: "OFFICIAL",
+};
+function statusCanonical(surface: string): string | null {
+  return STATUS_VOCAB[surface.trim().toLowerCase()] ?? null;
+}
+
 export interface TypedClause {
   clauseId: string;
   sentenceId: string;
@@ -386,6 +400,12 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   // F7 agent passive must have an agent (the "by" SUBJ). roles.subject carries it.
   if (c.frame === "F7" && !roles.subject) return { ...base, kind: "hold", reason: "no agent" };
 
+  // A STATUS clause whose adjective is outside the closed vocabulary is not a
+  // checkable claim and holds (REDTEAM2 pt 5; pt 7 out-of-grammar consistency).
+  if (relationId === "STATUS" && roles.status && statusCanonical(roles.status) === null) {
+    return { ...base, kind: "hold", reason: "unsupported status" };
+  }
+
   // Frame-order check (spec 5.2 step 1): roles must sit in the order the frame
   // fixes, read from the clause text, NOT from Nova's labels. This is where a
   // model that swaps subject/object (O6) dies.
@@ -425,6 +445,11 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
       if (num !== null && unit === null) unit = "NONE";
     }
   }
+  // Fail closed: a value surface that no strict parse could turn into a number or
+  // a recognised currency amount cannot back anything (REDTEAM2 pt 1). Holding
+  // here is what stops two unparseable surfaces ("1k"/"2k", EUR/₹ with bad
+  // grouping, Unicode digits, "version 2.10") from matching as empty==empty.
+  if (roles.value && num === null) return { ...base, kind: "hold", reason: "unparsed value" };
 
   // date
   let date = null as Slots["date"];

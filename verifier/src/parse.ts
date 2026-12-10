@@ -44,7 +44,12 @@ export function parseNumber(surface: string): NumberParse {
 
   // plain digits or decimal (decimals preserved; "1.5" stays 1.5, never 15)
   const spaceless = s.replace(/\s/g, "");
-  if (/^\d+(\.\d+)?$/.test(spaceless)) return { value: Number(spaceless), relative: false };
+  if (/^\d+(\.\d+)?$/.test(spaceless)) {
+    // a leading zero on a multi-digit integer is not a clean count (REDTEAM2 A06
+    // "080"): reject rather than silently reading it as 80.
+    if (/^0\d/.test(spaceless)) return { value: null, relative: false, malformed: true };
+    return { value: Number(spaceless), relative: false };
+  }
 
   const words = s.split(/[\s-]+/).filter(Boolean);
   if (words.some((w) => RELATIVE_WORDS.has(w))) return { value: null, relative: true };
@@ -114,73 +119,98 @@ function daysInMonth(year: number, month: number): number {
 // the default is day-first (DMY) to match the written "13 March 2027" style.
 export type DateOrder = "DMY" | "MDY";
 
-// Parse a date/time surface. Handles "13 March 2027", "March 13, 2027",
-// "Friday 13 March 2027", "13 March 2027, 9:30", "6 PM", "18:00", "6 PM IST",
-// ISO "2027-03-13", numeric "03/04/2027", seconds "09:30:59", day ranges
-// "13-14 March 2027". Impossible calendar/clock values => invalid (HOLD).
+// Non-ASCII digits (Arabic, extended-Arabic, full-width). A date/time surface
+// carrying any of these is rejected rather than silently mis-read (REDTEAM2 A36).
+const NON_ASCII_DIGIT = /[\u0660-\u0669\u06f0-\u06f9\uff10-\uff19]/;
+
+// Parse a date/time surface, anchored to the WHOLE surface. Every supported
+// shape is consumed piece by piece; anything left over (an extra year, an
+// unknown zone, a bad separator, a stray token) makes the surface invalid =>
+// HOLD. Supported: "13 March 2027", "March 13, 2027", "Friday 13 March 2027",
+// "22-23 March 2027", "13 March 2027 9:30", ISO "2027-03-13", numeric DMY with a
+// 4-digit year "03/04/2027", "6 PM", "18:00", "09:30:59", with a recognised zone
+// "6 PM IST". Rejected: 2-digit-year / dotted / dashed all-numeric dates, en/em
+// dash or invalid day ranges, zone offsets (UTC+5), unknown zones, 12-hour hours
+// outside 1-12, extra trailing tokens, non-ASCII digits.
 export function parseDate(surface: string, order: DateOrder = "DMY"): DateParse {
   const raw = surface.trim();
-  const s = raw.toLowerCase();
   const none = { date: null, weekdayMismatch: false, relative: false, invalid: false };
-  if (!s) return none;
-  if (RELATIVE_DATE.test(s)) return { ...none, relative: true };
+  if (!raw) return none;
+  const low = raw.toLowerCase();
+  if (RELATIVE_DATE.test(low)) return { ...none, relative: true };
+  if (NON_ASCII_DIGIT.test(raw)) return { ...none, invalid: true };
+  // '+' only ever appears here as an unsupported zone offset (UTC+5, IST+1).
+  if (low.includes("+")) return { ...none, invalid: true };
+
+  let rest = ` ${low} `;
+  const strike = (re: RegExp): RegExpMatchArray | null => {
+    const m = rest.match(re);
+    if (m) rest = rest.replace(m[0], " ");
+    return m;
+  };
 
   const d: DatePart = {};
   let statedWeekday: number | undefined;
-  let hasMonthWord = false;
 
-  // ISO yyyy-mm-dd (parse first so its hyphens are not read as a day range)
-  const iso = s.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
-  // numeric d/m/y or m/d/y
-  const slash = s.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/);
+  // time zone (recognised labels only; offsets already rejected above)
+  const tz = strike(TZ);
+  if (tz) d.tz = tz[1].toUpperCase();
+
+  // time: 12-hour "6 pm" / "6:30 pm", 24-hour "09:30:59" / "18:00"
+  const ampm = strike(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/);
+  if (ampm) {
+    const h12 = Number(ampm[1]);
+    if (h12 < 1 || h12 > 12) return { ...none, invalid: true }; // 00 PM, 13 PM, 24 AM
+    d.hour = (h12 % 12) + (ampm[3] === "pm" ? 12 : 0);
+    d.minute = ampm[2] !== undefined ? Number(ampm[2]) : 0;
+  } else {
+    const hms = strike(/\b(\d{1,2}):(\d{2}):(\d{2})\b/);
+    if (hms) { d.hour = Number(hms[1]); d.minute = Number(hms[2]); d.second = Number(hms[3]); }
+    else {
+      const hm = strike(/\b(\d{1,2}):(\d{2})\b/);
+      if (hm) { d.hour = Number(hm[1]); d.minute = Number(hm[2]); }
+    }
+  }
+
+  // weekday word
+  for (const [w, n] of Object.entries(WEEKDAYS)) {
+    if (strike(new RegExp(`\\b${w}\\b`))) { statedWeekday = n; d.weekday = n; }
+  }
+
+  // date: ISO, numeric DMY (4-digit year only), or month-word forms
+  let hasMonthWord = false;
+  const iso = strike(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+  const slash = iso ? null : strike(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
   if (iso) {
     d.year = Number(iso[1]); d.month = Number(iso[2]); d.day = Number(iso[3]);
   } else if (slash) {
     const a = Number(slash[1]), b = Number(slash[2]);
     d.day = order === "DMY" ? a : b;
     d.month = order === "DMY" ? b : a;
-    let y = Number(slash[3]);
-    d.year = y < 100 ? 2000 + y : y;
+    d.year = Number(slash[3]);
   } else {
-    // weekday word
-    for (const [w, n] of Object.entries(WEEKDAYS)) {
-      if (new RegExp(`\\b${w}\\b`).test(s)) { statedWeekday = n; d.weekday = n; }
-    }
-    // month word
     let month: number | undefined;
     for (const [w, n] of Object.entries(MONTHS)) {
-      if (w === "may" && !/\bmay\b/.test(s)) continue;
-      if (new RegExp(`\\b${w}\\b`).test(s)) { month = n; break; }
+      if (w === "may" && !/\bmay\b/.test(rest)) continue;
+      if (strike(new RegExp(`\\b${w}\\b`))) { month = n; break; }
     }
     if (month) { d.month = month; hasMonthWord = true; }
-    const year = s.match(/\b(19|20)\d{2}\b/);
+    const year = strike(/\b(\d{4})\b/);
     if (year) d.year = Number(year[0]);
-    // day range "13-14" (only when a month word anchors it as a date)
-    const dayRange = hasMonthWord ? s.match(/\b(\d{1,2})\s*-\s*(\d{1,2})\b/) : null;
-    if (dayRange) {
-      d.day = Number(dayRange[1]); d.dayHigh = Number(dayRange[2]);
-    } else {
-      const dayMatch = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/);
-      if (dayMatch) d.day = Number(dayMatch[1]);
+    // a day (range) only reads as a date when a month word anchors it; a hyphen
+    // (plain or en/em dash) forms a range whose high end must exceed the low end.
+    if (hasMonthWord) {
+      const range = strike(/\b(\d{1,2})\s*[-\u2013\u2014]\s*(\d{1,2})\b/);
+      if (range) { d.day = Number(range[1]); d.dayHigh = Number(range[2]); }
+      else {
+        const dayMatch = strike(/\b(\d{1,2})(?:st|nd|rd|th)?\b/);
+        if (dayMatch) d.day = Number(dayMatch[1]);
+      }
     }
   }
 
-  // time: seconds "09:30:59", "9:30", "18:00", "6 pm"
-  const hms = s.match(/\b(\d{1,2}):(\d{2}):(\d{2})\b/);
-  const hm = s.match(/\b(\d{1,2}):(\d{2})\b/);
-  if (hms) { d.hour = Number(hms[1]); d.minute = Number(hms[2]); d.second = Number(hms[3]); }
-  else if (hm) { d.hour = Number(hm[1]); d.minute = Number(hm[2]); }
-  const ampm = s.match(/\b(\d{1,2})\s*(am|pm)\b/);
-  if (ampm) {
-    let h = Number(ampm[1]) % 12;
-    if (ampm[2] === "pm") h += 12;
-    d.hour = h;
-    if (d.minute === undefined) d.minute = 0;
-    // a bare "6 PM" day digit is a time, not a day-of-month
-    if (d.day === Number(ampm[1]) && !hasMonthWord && d.year === undefined) delete d.day;
-  }
-  const tz = s.match(TZ);
-  if (tz) d.tz = tz[1].toUpperCase();
+  // nothing but separators may remain: a leftover token is an unsupported surface
+  if (rest.replace(/[\s,]/g, "").length > 0) return { ...none, invalid: true };
 
   // calendar / clock validity
   let invalid = false;
@@ -188,6 +218,10 @@ export function parseDate(surface: string, order: DateOrder = "DMY"): DateParse 
   if (d.day !== undefined) {
     const maxDay = daysInMonth(d.year ?? 2000, d.month ?? 1);
     if (d.day < 1 || d.day > maxDay) invalid = true;
+  }
+  if (d.dayHigh !== undefined) {
+    const maxDay = daysInMonth(d.year ?? 2000, d.month ?? 1);
+    if (d.dayHigh < 1 || d.dayHigh > maxDay || d.dayHigh <= (d.day ?? 0)) invalid = true;
   }
   if (d.hour !== undefined && (d.hour < 0 || d.hour > 23)) invalid = true;
   if (d.minute !== undefined && (d.minute < 0 || d.minute > 59)) invalid = true;
@@ -199,7 +233,8 @@ export function parseDate(surface: string, order: DateOrder = "DMY"): DateParse 
   }
 
   const has = d.year || d.month || d.day || d.hour !== undefined || d.weekday !== undefined;
-  return { date: has ? d : null, weekdayMismatch, relative: false, invalid };
+  if (!has) return { ...none, invalid: true };
+  return { date: d, weekdayMismatch, relative: false, invalid };
 }
 
 export interface MoneyParse {
@@ -207,20 +242,68 @@ export interface MoneyParse {
   unit: string | null;
 }
 
-// "Rs 500", "INR 500", "₹500", "$500", "USD 500", "500 Canadian dollars", "A$500"
-// => value + currency id. A currency qualifier (Canadian/Australian/A$/C$) is
-// honoured, so CAD/AUD never normalise to USD (REDTEAM A09, A10).
+// Strict numeric token: ASCII digits, optional 1-3 then exact groups of 3 comma
+// grouping, optional single decimal. No sign, no leading zero, no exponent, no
+// underscore, no stray characters. Anything else => null (REDTEAM2 money/count
+// surfaces: 5,00 / 080 / 1e3 / 1_000 / +80).
+function parseStrictDigits(tok: string): number | null {
+  const t = tok.trim();
+  if (!t || /[^\d.,]/.test(t)) return null; // only digits, comma, dot allowed
+  if (t.includes(",")) {
+    if (!/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) return null; // bad grouping (5,00)
+    const n = Number(t.replace(/,/g, ""));
+    return Number.isFinite(n) ? n : null;
+  }
+  if (!/^\d+(\.\d+)?$/.test(t)) return null;
+  if (/^0\d/.test(t)) return null; // leading zero
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+
+// Currency words -> id. Only this closed allowlist is honoured; EUR/GBP/SGD/BRL
+// and any other code or symbol are unknown and make the surface not-money, so
+// the caller fails closed (REDTEAM2 A23-A27).
+const WORD_CURRENCY: { re: RegExp; id: string }[] = [
+  { re: /\b(inr|rs|rupee|rupees)\b/, id: "INR" },
+  { re: /\bcanadian\b|\bcad\b/, id: "CAD" },
+  { re: /\baustralian\b|\baud\b/, id: "AUD" },
+  { re: /\busd\b|\bus dollars?\b/, id: "USD" },
+];
+
+// "Rs 500", "INR 500", "₹ 500", "USD 500", "500 Canadian dollars", "A$25".
+// Validates the whole surface: one recognised currency and a strict amount. A
+// sign, an unknown or ambiguous currency, or a malformed amount => not money
+// (value/unit null), and the caller then holds the draft.
 export function parseMoney(surface: string): MoneyParse {
-  const s = surface.trim().toLowerCase();
-  const num = s.match(/[\d,]+(\.\d+)?/);
-  if (!num) return { value: null, unit: null };
-  const value = Number(num[0].replace(/,/g, ""));
-  let unit: string | null = null;
-  if (/\bcanadian\b|\bcad\b|c\$|ca\$/.test(s)) unit = "CAD";
-  else if (/\baustralian\b|\baud\b|a\$|au\$/.test(s)) unit = "AUD";
-  else if (/\b(rs|inr|rupees?)\b|₹/.test(s)) unit = "INR";
-  else if (/\b(usd|us dollars?)\b|us\$|\bdollars?\b|\$/.test(s)) unit = "USD";
-  return { value, unit };
+  const low = surface.trim().toLowerCase();
+  if (!low) return { value: null, unit: null };
+  if (/[+\-]/.test(low)) return { value: null, unit: null }; // signs are not valid
+
+  const found = new Set<string>();
+  // a '$' is classified by the letters immediately before it (us$ / a$ / c$ ...);
+  // letters AFTER it ("$ca500") or an unknown prefix ("r$") make it ambiguous.
+  const dollar = low.indexOf("$");
+  if (dollar >= 0) {
+    const prefix = (low.slice(0, dollar).match(/[a-z]+$/) ?? [""])[0];
+    if (prefix === "") found.add("USD");
+    else if (prefix === "us") found.add("USD");
+    else if (prefix === "a" || prefix === "au") found.add("AUD");
+    else if (prefix === "c" || prefix === "ca") found.add("CAD");
+    else found.add("__UNKNOWN__");
+    if (/\$[a-z]/.test(low)) found.add("__UNKNOWN__");
+  }
+  if (low.includes("₹")) found.add("INR");
+  if (/[€£]/.test(low)) found.add("__UNKNOWN__");
+  for (const w of WORD_CURRENCY) if (w.re.test(low)) found.add(w.id);
+  if (found.size === 0 && /\bdollars?\b/.test(low)) found.add("USD");
+
+  if (found.size !== 1) return { value: null, unit: null }; // none, ambiguous, or mixed
+  const unit = [...found][0];
+  if (unit === "__UNKNOWN__") return { value: null, unit: null };
+
+  const amount = parseStrictDigits(low.replace(/[^\d.,]/g, ""));
+  if (amount === null) return { value: null, unit: null };
+  return { value: amount, unit };
 }
 
 // URL normalization: scheme+host lower-cased, trailing slash dropped, path kept.

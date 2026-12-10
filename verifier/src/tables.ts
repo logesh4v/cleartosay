@@ -149,6 +149,7 @@ export const AUTHORITY_CUES: { phrase: string; tag: string; defaultTarget?: stri
   { phrase: "full", tag: "FULL", defaultTarget: "self" },
   { phrase: "open", tag: "OPEN", defaultTarget: "self" },
   { phrase: "cancelled", tag: "CANCELLED", defaultTarget: "self" },
+  { phrase: "canceled", tag: "CANCELLED", defaultTarget: "self" },
   { phrase: "confirmed", tag: "CONFIRMED", defaultTarget: "self" },
 ];
 

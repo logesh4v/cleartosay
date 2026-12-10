@@ -35,6 +35,14 @@ function selfAuthority(s: Slots): string {
   return (s.authority ?? []).filter((t) => t.target === "self").map((t) => t.tag).sort().join(",");
 }
 
+// Compare approvedAt as parsed instants, not strings (REDTEAM2 pt 6): a newer
+// correction in a different zone/offset ("05:00Z" vs "10:00+05:30") must not lose
+// to a lexically larger but chronologically earlier timestamp.
+function instant(iso: string): number {
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? 0 : t;
+}
+
 function datesDiffer(a: DatePart | null | undefined, b: DatePart | null | undefined): boolean {
   if (!a && !b) return false;
   if (!a || !b) return true;
@@ -128,7 +136,7 @@ function isCancellation(s: Slots): boolean {
 // An explicit correction marker in the newer statement. Two library facts that
 // merely disagree (no marker) stay a CONFLICT (spec K1/K6/K7); a marked newer
 // statement is a correction that quarantines the stale fact.
-const CORRECTION_MARKER = /\b(no longer|previously|now|rescheduled|moved|relocated|postponed|cancelled|correction|corrected|updated|revised|instead)\b/i;
+const CORRECTION_MARKER = /\b(no longer|previously|now|rescheduled|moved|relocated|postponed|cancelled|canceled|correction|corrected|updated|revised|instead)\b/i;
 
 // Cross-source lifecycle (brief pt 3): a newer MARKED source fact that conflicts
 // with an older one for the same subject+relation retires the older, so a
@@ -139,7 +147,7 @@ function retireSuperseded(facts: SourceFact[]): void {
     if (older.retired) continue;
     for (const newer of facts) {
       if (newer === older || newer.unreduced || !newer.marked) continue;
-      if (newer.approvedAt <= older.approvedAt) continue;
+      if (instant(newer.approvedAt) <= instant(older.approvedAt)) continue;
       if (slotsConflict(older.slots, newer.slots)) { older.retired = true; break; }
     }
   }
@@ -164,14 +172,20 @@ function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean): { verd
     const matched = matches[0];
     // supersession: a scheduled FUTURE match made stale by a newer PAST fact
     if (scheduled(matched.slots.relation) && matched.slots.tense === "FUTURE") {
-      const newerPast = K.some((f) => f.slots.tense === "PAST" && f.approvedAt > matched.approvedAt);
+      const newerPast = K.some((f) => f.slots.tense === "PAST" && instant(f.approvedAt) > instant(matched.approvedAt));
       if (newerPast) return { verdict: "HOLD", reason: "superseded", nearest: matched.sourceId };
     }
-    // containment: a newer restrictive fact narrows a matched generic fact
+    // containment: a newer restrictive fact narrows a matched generic fact. A
+    // restrictive correction at the SAME instant also supersedes (REDTEAM2 pt 6):
+    // an "updated ... only for students" issued with the same timestamp must not
+    // leave the generic fact backing a CLEAR.
     if ((matched.slots.context ?? []).length === 0) {
-      const restrictive = K.some(
-        (f) => (f.slots.context ?? []).length > 0 && f.approvedAt > matched.approvedAt,
-      );
+      const mi = instant(matched.approvedAt);
+      const restrictive = K.some((f) => {
+        if ((f.slots.context ?? []).length === 0) return false;
+        const fi = instant(f.approvedAt);
+        return fi > mi || (fi === mi && !!f.marked);
+      });
       if (restrictive) return { verdict: "HOLD", reason: "conflict", nearest: matched.sourceId };
     }
     if (conflicts.length > 0) return { verdict: "HOLD", reason: "conflict", nearest: conflicts[0].sourceId };
