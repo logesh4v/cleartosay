@@ -107,8 +107,8 @@ export const SAMPLE: Case[] = [
   capPost("Lab 2", "Lab 2 has 25 seats", "25 seats", cl("Lab 2 has 25 seats", "F1", { subject: "Lab 2", relationVerb: "has", value: "25 seats" })),
   post("Hall B accommodates 80 people.", ex(cl("Hall B accommodates 80 people", "F1", { subject: "Hall B", relationVerb: "accommodates", value: "80 people" })),
     [s("s", "Hall B accommodates 80 people.", ex(cl("Hall B accommodates 80 people", "F1", { subject: "Hall B", relationVerb: "accommodates", value: "80 people" })))]),
-  post("The auditorium hosts 200 people.", ex(cl("The auditorium hosts 200 people", "F1", { subject: "Auditorium", relationVerb: "hosts", value: "200 people" })),
-    [s("s", "The auditorium hosts 200 people.", ex(cl("The auditorium hosts 200 people", "F1", { subject: "Auditorium", relationVerb: "hosts", value: "200 people" })))]),
+  post("The auditorium hosts 200 people.", ex(cl("The auditorium hosts 200 people", "F1", { subject: "the auditorium", relationVerb: "hosts", value: "200 people" })),
+    [s("s", "The auditorium hosts 200 people.", ex(cl("The auditorium hosts 200 people", "F1", { subject: "the auditorium", relationVerb: "hosts", value: "200 people" })))]),
 
   // 30-32 passive, apposition date, full post
   post("Asha was replaced by Meena.", ex(cl("Asha was replaced by Meena", "F7", { subject: "Meena", relationVerb: "replaced", object: "Asha" })),

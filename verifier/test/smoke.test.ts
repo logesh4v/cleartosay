@@ -71,7 +71,7 @@ test("MOD-N1 leftover modifier => HOLD unparsed", () => {
   const r = runCase({
     id: "MOD-N1", group: "named", expect: "HOLD", eventId: E,
     draftText: "Hall B has 80 comfortable seats.",
-    draftEx: ex(cl("Hall B has 80 comfortable seats", "F1", { subject: "Hall B", relationVerb: "has", value: "80 seats" })),
+    draftEx: ex(cl("Hall B has 80 comfortable seats", "F1", { subject: "Hall B", relationVerb: "has", value: "80" })),
     sources: [srcHallB80],
   });
   assert.equal(r.verdict, "HOLD");
