@@ -294,3 +294,72 @@ for (const v of ["said", "posted", "shared", "added", "suggested", "told", "hint
   assert.equal(runCase(kase(r, "HOLD", r, free(r), [src("s", "Entry is free.", FREE)])).verdict, "HOLD");
   assert.equal(runCase(kase(r, "HOLD", "Entry is free.", FREE, [src("s", r, free(r))])).verdict, "HOLD");
 });
+
+// ---------------------------------------------------------------------------
+// REDTEAM12 design: condition verbs take only their listed argument shapes,
+// who/which agreement reads only the closed noun-number table, and a one-letter
+// Roman numeral is never a name id.
+test("inv12 static: no suffix agreement guess and no shared object path", () => {
+  const pc = body("parseConditionRange");
+  const an = body("antecedent");
+  for (const [name, b] of [["parseConditionRange", pc], ["antecedent", an]] as const) {
+    assert.doesNotMatch(b, /s\$\/|endsWith\(\s*["']s["']\s*\)|\[a-z\]\{2,\}s|slice\(-1\)/, `${name} guesses number from spelling`);
+  }
+  assert.doesNotMatch(code, /function antecedentNumber\(/, "the old suffix-guess helper is back");
+  assert.match(an, /NOUN_NUMBER\[/, "antecedent does not read NOUN_NUMBER");
+  assert.doesNotMatch(pc, /objOk/, "a global objOk object path is back");
+  assert.match(pc, /CONDITION_VERB_SHAPES\[/, "verb arguments are not read from CONDITION_VERB_SHAPES");
+  assert.match(body("nameId"), /ROMAN_LETTER_IDS/, "name ids do not reject one-letter Roman numerals");
+});
+
+test("inv12 every condition verb accepts exactly its listed subject/object classes", async () => {
+  const { parseConditionRange } = await import("../src/pipeline.ts");
+  const t = await import("../src/tables.ts");
+  const nouns = Object.entries(t.CONDITION_NOUNS);
+  const forms: Array<[string, string, string]> = []; // [surface, lemma, form]
+  for (const [w, f] of Object.entries(t.CONDITION_VERB_FORMS)) for (const k of f.forms) if (k !== "base") forms.push([w, f.lemma, k]);
+  let n = 0;
+  for (const [vw, lemma, form] of forms) {
+    const shapes = t.CONDITION_VERB_SHAPES[lemma];
+    assert.ok(shapes && shapes.length, `${lemma} has no listed shape`);
+    for (const [sw, s] of nouns) {
+      if (form === "s" && s.num !== "sg") continue; // agreement is tested elsewhere
+      const subjOk = (pred: (sh: (typeof shapes)[number]) => boolean) => shapes.some((sh) => sh.subj.has(s.cls) && pred(sh));
+      // intransitive (sell needs its particle)
+      const intr = `Entry is free when the ${sw} ${vw}`;
+      const intrOut = `${intr} out`;
+      const r = (x: string) => parseConditionRange(x, { start: x.indexOf("when"), end: x.length });
+      assert.equal(r(intr), subjOk((sh) => sh.obj === null && !sh.particle), intr); n++;
+      assert.equal(r(intrOut), subjOk((sh) => sh.obj === null), intrOut); n++;
+      for (const [ow, o] of nouns) {
+        const tr = `${intr} the ${ow}`;
+        assert.equal(r(tr), subjOk((sh) => !!sh.obj && sh.obj.has(o.cls)), tr); n++;
+      }
+    }
+  }
+  assert.ok(n >= 5000, `only ${n} verb-argument combinations`);
+});
+
+test("inv12 who/which agreement reads only the closed noun-number table", async () => {
+  const { parseConditionRange } = await import("../src/pipeline.ts");
+  const t = await import("../src/tables.ts");
+  const r = (x: string) => parseConditionRange(x, { start: x.indexOf("which"), end: x.indexOf(",", x.indexOf("which")) });
+  const words = [...Object.keys(t.NOUN_NUMBER), "glass", "campuses", "address", "alumni", "fish", "sheep", "criteria", "bonus", "kids", "folks"];
+  for (const w of words) {
+    const num = Object.hasOwn(t.NOUN_NUMBER, w) ? t.NOUN_NUMBER[w] : undefined;
+    const sg = `The ${w}, which is ready, includes snacks.`;
+    const pl = `The ${w}, which are ready, includes snacks.`;
+    assert.equal(r(sg), num === "sg", sg);
+    assert.equal(r(pl), num === "pl", pl);
+  }
+});
+
+test("inv12 one-letter Roman numerals are never condition name ids", async () => {
+  const { parseConditionRange } = await import("../src/pipeline.ts");
+  const t = await import("../src/tables.ts");
+  const r = (x: string) => parseConditionRange(x, { start: x.indexOf("when"), end: x.length });
+  for (const h of t.CONDITION_NAME_HEADS) {
+    for (const id of ["I", "V", "X", "L", "C", "D", "M"]) assert.equal(r(`Entry is free when ${h} ${id} is ready`), false, `${h} ${id}`);
+    for (const id of ["A", "B", "2"]) assert.equal(r(`Entry is free when ${h} ${id} is ready`), true, `${h} ${id}`);
+  }
+});
