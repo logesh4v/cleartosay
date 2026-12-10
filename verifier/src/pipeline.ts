@@ -600,13 +600,18 @@ const TAG_WORDS = new Set(["right", "correct", "yes", "yeah", "no", "ok", "okay"
 // Tags: an auxiliary after the last role span ("..., does it", "..., isn't
 // it"), or a closed tag word after a comma there ("..., right"), is a tag
 // question (RT8-B21-B28).
-function invertedAux(text: string, sc: SpanCheck, frame?: string, floor = 0, cond?: { start: number; end: number }): boolean {
+// REDTEAM9 invariant 3: the ONLY way a token range leaves force detection is
+// as a ForceExclusion produced by forceExclusions(), which classifies the
+// range's own sentence force first. A range that is not declarative is never
+// excluded: its presence alone marks the clause non-declarative (HOLD).
+function invertedAux(text: string, sc: SpanCheck, frame: string | undefined, excl: readonly ForceExclusion[]): boolean {
+  if (excl.some((x) => x.force !== "declarative")) return true;
   const inSpan = (t: Tok, sp: Span) => t.start < sp.end && sp.start < t.end;
   const auxable = (t: Tok) => !sc.list.some((n) => n.role !== "relationVerb" && inSpan(t, n.span));
-  // a code-derived "when/who/which ..." condition is its own compared context;
-  // its words are not this clause's force (up to the first comma after it, so
-  // a tag after the condition is still read: "..., when X, isn't it")
-  const toks = tokensOf(text).filter((t) => t.start >= floor && !(cond && t.start >= cond.start && t.end <= cond.end));
+  // a declarative report prefix or condition is its own unit; its words are
+  // not this clause's force (a condition stops at the first comma after it,
+  // so a tag after the condition is still read: "..., when X, isn't it")
+  const toks = tokensOf(text).filter((t) => !excl.some((x) => t.start >= x.start && t.end <= x.end));
   const spanOf = (role: string) => sc.list.find((n) => n.role === role)?.span;
   const anchorSpan = frame === "F7" ? spanOf("object") : spanOf("subject");
   // implied subject: the anchor is the first content token of the clause (not
@@ -734,6 +739,91 @@ function reportFrame(text: string): { kind: "assertive" | "block" | null; prefix
   if (hasHearsay || hasEval || hasNeg) return { kind: "block", prefixEnd: thatIdx + 4 };
   if (hasAssertive) return { kind: "assertive", prefixEnd: thatIdx + 4 };
   return { kind: null, prefixEnd: -1 };
+}
+
+// ---------------------------------------------------------------------------
+// REDTEAM9: force-exclusion ranges. Every range that sentence-force detection
+// skips is listed here with its OWN force, classified before it is skipped.
+// ---------------------------------------------------------------------------
+export type ExclusionKind = "report" | "condition";
+export const EXCLUSION_KINDS: readonly ExclusionKind[] = ["report", "condition"];
+export interface ForceExclusion { kind: ExclusionKind; start: number; end: number; force: "declarative" | "interrogative" | "imperative"; }
+
+// Words that make a report prefix a request rather than a statement.
+const REQUEST_WORDS = new Set(["please", "kindly", "let", "lets", "let's", "pls", "plz"]);
+const WH_WORDS = new Set(["who", "whom", "whose", "which", "what", "when", "where", "why", "how", "whether", "if"]);
+const PERFECT_AUX = new Set(["has", "have", "had"]);
+
+// REDTEAM9 invariant 1: a report prefix "<reporter> <assertive verb> that" is
+// its own sentence-force unit. Declarative only as: one or more reporter
+// subject tokens (no auxiliary, request, wh- or negation word), an optional
+// perfect has/have/had, then an assertive verb directly before "that".
+// "Did the organiser confirm" / "Can the team confirm" (auxiliary-subject
+// inversion) is interrogative; "Please confirm", "Please note", "Do note",
+// "Note" (no reporter subject, or a request word) are imperative.
+function classifyReportPrefix(text: string, thatIdx: number): ForceExclusion["force"] {
+  const toks = tokensOf(text).filter((t) => t.end <= thatIdx);
+  if (toks.length === 0) return "imperative";
+  const verb = toks[toks.length - 1];
+  if (!ASSERTIVE_REPORT_VERBS.includes(verb.low)) return "imperative";
+  let subj = toks.slice(0, -1);
+  if (subj.length > 1 && PERFECT_AUX.has(subj[subj.length - 1].low)) subj = subj.slice(0, -1);
+  if (subj.length === 0) return "imperative";
+  if (INVERTING_AUX.test(subj[0].low)) return "interrogative";
+  for (const t of subj) {
+    if (INVERTING_AUX.test(t.low) || WH_WORDS.has(t.low)) return "interrogative";
+    if (REQUEST_WORDS.has(t.low) || countNegation(t.low) > 0) return "imperative";
+  }
+  return "declarative";
+}
+
+// REDTEAM9 invariant 2: a condition range is classified before it is skipped.
+// Interrogative when (a) it opens the clause with "who"/"which" (a fronted
+// wh-clause is a question: "Who can register, entry is free"); (b) "when" is
+// followed directly by an auxiliary ("when is registration open", "When can
+// ..."); (c) an auxiliary inside the range is followed directly by the start
+// of a noun phrase (determiner, pronoun, capitalised word or approved alias
+// token: "who can participants register"); (d) "who"/"which" + one word +
+// auxiliary, the wh-determiner form ("which hall is open").
+function classifyCondition(text: string, range: { start: number; end: number }, nounTokens: Set<string>): ForceExclusion["force"] {
+  const all = tokensOf(text);
+  const before = all.filter((t) => t.end <= range.start);
+  const inRange = all.filter((t) => t.start >= range.start && t.end <= range.end);
+  const sub = inRange[0]?.low ?? "";
+  const rest = inRange.slice(1);
+  const leading = before.every((t) => CONNECTOR_WORDS.has(t.low));
+  if (leading && sub !== "when") return "interrogative";
+  if (sub === "when" && rest[0] && INVERTING_AUX.test(rest[0].low)) return "interrogative";
+  const isAux = (t?: Tok) => !!t && INVERTING_AUX.test(t.low);
+  for (let i = 0; i < rest.length - 1; i++) {
+    if (!isAux(rest[i])) continue;
+    const nx = rest[i + 1];
+    const raw = text.slice(nx.start, nx.end);
+    if (DETERMINER[nx.low] || PRONOUN_SUBJECTS.includes(nx.low) || /^[A-Z]/.test(raw) || nounTokens.has(nx.low)) return "interrogative";
+  }
+  if (sub !== "when" && rest.length >= 2 && !isAux(rest[0]) && isAux(rest[1])) return "interrogative";
+  return "declarative";
+}
+
+// Every exclusion candidate of one clause, each with its own classified force.
+function forceExclusions(
+  text: string,
+  rf: { kind: "assertive" | "block" | null; prefixEnd: number },
+  cond: { start: number } | null,
+  policy: Policy,
+): ForceExclusion[] {
+  const out: ForceExclusion[] = [];
+  if (rf.kind === "assertive") {
+    out.push({ kind: "report", start: 0, end: rf.prefixEnd, force: classifyReportPrefix(text, rf.prefixEnd - 4) });
+  }
+  if (cond) {
+    const k = text.indexOf(",", cond.start);
+    const range = { start: cond.start, end: k < 0 ? text.length : k };
+    const nouns = new Set<string>();
+    for (const key of Object.keys(policy.aliases)) for (const t of tokenize(key)) nouns.add(t);
+    out.push({ kind: "condition", ...range, force: classifyCondition(text, range, nouns) });
+  }
+  return out;
 }
 
 // A "when / who / which" subordinate becomes a compared condition phrase rather
@@ -939,8 +1029,9 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   // REDTEAM7 invariant 2: sentence force is read BEFORE any function word is
   // dropped. An auxiliary in subject-inversion position marks the clause
   // interrogative, punctuation or not (RT7-D19, D21, D22).
-  const condRange = cond ? { start: cond.start, end: (() => { const k = text.indexOf(",", cond.start); return k < 0 ? text.length : k; })() } : undefined;
-  if (invertedAux(text, sc, c.frame, reportHandled ? rf.prefixEnd : 0, condRange)) return { ...base, kind: "hold", reason: "question" };
+  // REDTEAM9: report prefix and condition are classified before exclusion.
+  const exclusions = forceExclusions(text, rf, cond, policy);
+  if (invertedAux(text, sc, c.frame, exclusions)) return { ...base, kind: "hold", reason: "question" };
 
   // subject (an implied subject is THIS_EVENT and nothing else)
   let subjRes: SubjectRes = { canonical: "THIS_EVENT" };
