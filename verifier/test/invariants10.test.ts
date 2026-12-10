@@ -135,11 +135,9 @@ test("inv10 allowlist: an unlisted word anywhere in a report prefix HOLDs, draft
   assert.ok(n >= 60, `only ${n} mutations`);
 });
 
-// A condition has OPEN slots (any lowercase noun/verb/adjective may fill them:
-// "when quux is open" is grammatical and compared exactly on both sides), so
-// its property is about the words that may never fill a slot: an unknown -ly
-// adverb, and closed words of every class the red team used, inserted before
-// any token of the range, must HOLD.
+// Closed words of every class the red team used, inserted before any token of
+// the range, must HOLD. (REDTEAM11 closed every condition slot; the arbitrary-
+// token property is tested in the "inv11" block at the end of this file.)
 const NEVER_SLOT = ["zorbily", "whether", "why", "if", "perhaps", "maybe", "assuming", "supposing",
   // ("is"/"can" are left out: they are the grammar's own copula/modal slots)
   "does", "did", "has", "should", "not", "of", "among", "who", "which", "just", "exactly", "suppose"];
@@ -185,4 +183,114 @@ const CSHAPES: Array<[string, "CLEAR" | "HOLD", string]> = [
 for (const [name, expect, t] of CSHAPES) test(`inv10 condition shape ${name} -> ${expect}`, () => {
   const x = free(t, "Entry");
   assert.equal(runCase(kase(name, expect, t, x, [src("s", t, x)])).verdict, expect);
+});
+
+// ---------------------------------------------------------------------------
+// REDTEAM11 (VERIFIER-REPORT-12.md): no grammar slot accepts an arbitrary
+// token. Every slot of the condition grammar and of the report prefix is a
+// closed table; a made-up word, an epistemic verb, or a quantity put into, or
+// in place of, any token of a parsed range HOLDs.
+// ---------------------------------------------------------------------------
+const hallA = (t: string) => one(t, "F1", { subject: "Hall A", relationVerb: "holds", value: "80 people" });
+const CONDS11: Array<[string, (t: string) => Extraction, RegExp]> = [
+  ["Entry is free when registration is open.", (t) => free(t, "Entry"), /\.$/],
+  ["Entry is free when the room is Hall A.", (t) => free(t, "Entry"), /\.$/],
+  ["Entry is free when Room 2 is ready.", (t) => free(t, "Entry"), /\.$/],
+  ["Entry is free when the main hall opens.", (t) => free(t, "Entry"), /\.$/],
+  ["Entry is free when doors open early.", (t) => free(t, "Entry"), /\.$/],
+  ["Entry is free when the organiser opens registration.", (t) => free(t, "Entry"), /\.$/],
+  ["Entry is free when the student card is shown.", (t) => free(t, "Entry"), /\.$/],
+  ["Participants who register early receive badges.", badges, / receive /],
+  ["Participants who can join receive badges.", badges, / receive /],
+  ["Hall A, which is the larger room, holds 80 people.", hallA, /, holds /],
+];
+const selfCase = (id: string, expect: "CLEAR" | "HOLD", t: string, mk: (t: string) => Extraction) =>
+  runCase(kase(id, expect, t, mk(t), [src("s", t, mk(t))])).verdict;
+for (const [c, mk] of CONDS11) test(`inv11 condition control CLEARs: ${c}`, () => {
+  assert.equal(selfCase(c, "CLEAR", c, mk), "CLEAR");
+});
+
+// arbitrary tokens: made-up words of every shape, epistemic/evidential verbs,
+// and quantities (number words, digits, units, ordinals, currency)
+const ARBITRARY = ["quux", "zorbs", "zorbed", "Blarg", "Qx", "seems", "appears", "looks", "feels", "risks",
+  "suggests", "seem", "eighty", "80", "seats", "percent", "dollars", "first", "fifty"];
+test("inv11 closed slots: an arbitrary token inserted at, or replacing, any condition token HOLDs", () => {
+  let n = 0;
+  for (const [c, mk, endRe] of CONDS11) {
+    const s = c.search(/\b(when|who|which)\b/);
+    const e = c.search(endRe);
+    const words = c.slice(s, e).split(" ");
+    for (const a of ARBITRARY) for (let i = 1; i <= words.length; i++) {
+      const muts = [[...words.slice(0, i), a, ...words.slice(i)]];
+      // a name ID ("Hall A", "Room 2") replaced by another ID is a different
+      // name, compared exactly; that is the ID slot's own closed class
+      const idSwap = /^[0-9]+$/.test(a) && /^([A-Z]|[0-9]+)$/.test(words[i] ?? "");
+      if (i < words.length && !idSwap) muts.push([...words.slice(0, i), a, ...words.slice(i + 1)]);
+      for (const m of muts) {
+        const t = c.slice(0, s) + m.join(" ") + c.slice(e);
+        if (t === c) continue;
+        n++;
+        assert.equal(selfCase(t, "HOLD", t, mk), "HOLD", t);
+      }
+    }
+  }
+  assert.ok(n >= 1000, `only ${n} mutations`);
+});
+
+// subject-verb and subject-copula agreement inside the condition
+const AGREE: Array<[string, "CLEAR" | "HOLD", (t: string) => Extraction]> = [
+  ["Participants who registers receive badges.", "HOLD", badges],
+  ["Participants who is ready receive badges.", "HOLD", badges],
+  ["Participants who are ready receive badges.", "CLEAR", badges],
+  ["Entry is free when doors opens.", "HOLD", (t) => free(t, "Entry")],
+  ["Entry is free when registration open.", "HOLD", (t) => free(t, "Entry")],
+  ["Entry is free when doors is open.", "HOLD", (t) => free(t, "Entry")],
+  ["Entry is free when doors are open.", "CLEAR", (t) => free(t, "Entry")],
+  ["Entry is free when registration closed.", "CLEAR", (t) => free(t, "Entry")],
+  ["Entry is free when tickets sell out.", "CLEAR", (t) => free(t, "Entry")],
+  ["Entry is free when tickets sell.", "HOLD", (t) => free(t, "Entry")],
+  ["Entry is free when capacity is full.", "HOLD", (t) => free(t, "Entry")],
+  ["Entry is free when Room two is ready.", "HOLD", (t) => free(t, "Entry")],
+];
+for (const [t, expect, mk] of AGREE) test(`inv11 condition agreement ${t} -> ${expect}`, () => {
+  assert.equal(selfCase(t, expect, t, mk), expect);
+});
+
+// static: the condition grammar has no open-word helper or open regex slot
+test("inv11 static: parseConditionRange reads only closed tables", () => {
+  const pc = body("parseConditionRange");
+  assert.doesNotMatch(code, /function openWord\(|function nameWord\(|CLOSED_CLASS/);
+  assert.doesNotMatch(pc, /\[a-z\]\[a-z-\]\*|\[A-Z\]\[a-z\]\+/, "an open word regex is back in a slot");
+  for (const t of ["CONDITION_NOUNS", "CONDITION_VERB_FORMS", "CONDITION_STATES", "CONDITION_MODIFIERS", "CONDITION_NAME_HEADS", "conditionQuantity"]) {
+    assert.match(pc, new RegExp(t), `${t} not used`);
+  }
+});
+
+// report verb slot: entailing verbs reduce; communication verbs never do
+const ENTAILING = ["confirmed", "verified", "documented", "showed", "clarified", "stated", "announced", "declared", "reiterated"];
+const COMMUNICATION = ["mentioned", "noted", "wrote"];
+test("inv11 report verbs: only the pinned entailing set reduces", async () => {
+  const t = await import("../src/tables.ts");
+  const lemmas = new Set(Object.keys(t.REPORT_VERB_FORMS).filter((k) => t.REPORT_VERB_FORMS[k].has("base")));
+  assert.deepEqual([...lemmas].sort(), ["announce", "clarify", "confirm", "declare", "document", "reiterate", "show", "state", "verify"]);
+  for (const v of ["mention", "mentions", "note", "notes", "write", "wrote", "written"]) assert.ok(!t.REPORT_VERB_FORMS[v], v);
+});
+for (const v of ENTAILING) test(`inv11 entailing report verb reduces both sides: ${v}`, () => {
+  const r = `The organiser ${v} that entry is free.`;
+  assert.equal(runCase(kase(r, "CLEAR", r, free(r), [src("s", "Entry is free.", FREE)])).verdict, "CLEAR");
+  assert.equal(runCase(kase(r, "CLEAR", "Entry is free.", FREE, [src("s", r, free(r))])).verdict, "CLEAR");
+});
+for (const v of COMMUNICATION) test(`inv11 communication verb is attribution, never the fact: ${v}`, () => {
+  const r = `The organiser ${v} that entry is free.`;
+  const other = `The team ${v} that entry is free.`;
+  assert.equal(runCase(kase(r, "HOLD", r, free(r), [src("s", "Entry is free.", FREE)])).verdict, "HOLD", "draft side");
+  assert.equal(runCase(kase(r, "HOLD", "Entry is free.", FREE, [src("s", r, free(r))])).verdict, "HOLD", "source side");
+  assert.equal(runCase(kase(r, "HOLD", r, free(r), [src("s", other, free(other))])).verdict, "HOLD", "other reporter");
+  assert.equal(runCase(kase(r, "CLEAR", r, free(r), [src("s", r, free(r))])).verdict, "CLEAR", "same attribution");
+});
+// an unlisted communication verb in the verb slot is unparsed, both sides
+for (const v of ["said", "posted", "shared", "added", "suggested", "told", "hinted", "implied", "tweeted"]) test(`inv11 unlisted report verb HOLDs: ${v}`, () => {
+  const r = `The organiser ${v} that entry is free.`;
+  assert.equal(runCase(kase(r, "HOLD", r, free(r), [src("s", "Entry is free.", FREE)])).verdict, "HOLD");
+  assert.equal(runCase(kase(r, "HOLD", "Entry is free.", FREE, [src("s", r, free(r))])).verdict, "HOLD");
 });
