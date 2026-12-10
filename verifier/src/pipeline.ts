@@ -21,6 +21,9 @@ export interface Policy {
   orgWide: string[];
   // numeric-date order ("03/04/2027"); default day-first (DMY)
   dateOrder?: DateOrder;
+  // eventId -> exact approved hashtag bodies (no "#"), set by the admin.
+  // Absent or empty => every hashtag HOLDs (REDTEAM7 invariant 1).
+  hashtags?: Record<string, string[]>;
 }
 
 // Subordinators that introduce a compared condition rather than a hard HOLD.
@@ -271,7 +274,7 @@ export function rawUnsafe(raw: string): boolean {
 //   terminator . ! ? or a line break) may hold whitespace, terminators, the
 //   closed EDGE_PUNCT wrappers/bullets, and - as decoration - allowlisted
 //   emoji (optionally + U+FE0F), line-start bullets ("1.", "+", "- [x]",
-//   "---") and a claim-free hashtag (never in a lifecycle scan);
+//   "---") and an exact admin-approved hashtag (never in a lifecycle scan);
 // - an INNER gap (between two clauses of one sentence) may hold only
 //   whitespace, , ; : - en/em dash and at most one connector word. Any other
 //   character ("/", "//", "\", "|", "&", brackets, emoji, hashtags) fails the
@@ -291,46 +294,18 @@ export const DECOR_EMOJI = new Set([
   "\u{1F3A4}", "\u2B50", "\u{1F31F}", "\u{1F4BB}", "\u{1F44B}", "\u{1F64C}", "\u{1F44F}",
   "\u{1F91D}", "\u{1F4DD}", "\u{1F517}", "\u{1F4DA}",
 ]);
-// Claim words a hashtag may not carry, from the core's own tables plus a closed
-// lifecycle/status list. Matched against each camelCase/underscore part, and,
-// for words of 4+ letters, anywhere in the lower-cased body ("#nolunchtoday").
-// shortcut: closed denylist, upgrade to a per-event approved hashtag list when
-// real post corpora exist.
-const HASHTAG_DENY = new Set<string>([
-  ...NEGATION_CUES.filter((w) => /^[a-z]+$/.test(w)),
-  ...Object.keys(STATUS_VOCAB).flatMap((w) => w.split(" ")),
-  ...Object.keys(MODALITY_CUES).map((w) => w.replace(/ /g, "")),
-  ...HEDGE_LABELS.map((w) => w.replace(/ /g, "")),
-  // whole comparator phrases, spaces removed ("upto", "atleast", "under")
-  // (2-letter "to"/"by" need a number or date beside them, which a hashtag
-  // cannot carry: digits, number words, months and weekdays are denied)
-  ...[...COMPARATOR_CUES, ...DATE_COMPARATOR_CUES].map((c) => c.phrase.replace(/ /g, "")).filter((w) => w.length > 2),
-  ...Object.keys(UNITS),
-  "each", "every", "all", "some", "most", "any", "both",
-  "no", "not", "never", "none", "without", "except", "only", "cancel", "cancelled", "canceled",
-  "cancellation", "postpone", "postponed", "reschedule", "rescheduled", "moved", "move",
-  "relocated", "delay", "delayed", "sold", "soldout", "full", "free", "open", "closed", "close",
-  "limited", "last", "final", "waitlist", "new", "now", "today", "tomorrow", "tonight",
-  "extended", "change", "changed", "revised", "correction", "corrected", "off", "paid",
-  "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
-  "twelve", "twenty", "thirty", "hundred", "thousand", "half", "dozen",
-  "january", "february", "march", "april", "may", "june", "july", "august", "september",
-  "october", "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep",
-  "sept", "oct", "nov", "dec", "monday", "tuesday", "wednesday", "thursday", "friday",
-  "saturday", "sunday",
-].map((w) => w.toLowerCase()).filter((w) => w.length > 1));
-export function hashtagNeutral(body: string): boolean {
-  if (!/^[A-Za-z]+$/.test(body)) return false; // digits/underscores/non-ASCII never
-  const low = body.toLowerCase();
-  const parts = body.split(/(?<=[a-z])(?=[A-Z])/).map((p) => p.toLowerCase());
-  // a part opening with a negation prefix ("#nolunch", "#NotFree") is never
-  // neutral; fail-closed, so "#Notebook" also HOLDs
-  if (parts.some((p) => /^(no|non|not)[a-z]/.test(p))) return false;
-  for (const w of HASHTAG_DENY) {
-    if (parts.includes(w)) return false;
-    if (w.length >= 4 && low.includes(w)) return false;
-  }
-  return true;
+// REDTEAM7 invariant 1: hashtags are decoration ONLY when the admin approved
+// that exact hashtag for this event (Policy.hashtags, trusted config like
+// lifecycle metadata). The body is compared exactly, case included, without
+// the "#". Any other hashtag fails provenance and HOLDs; with no list, every
+// hashtag HOLDs. A denylist cannot prove an unseen word carries no claim
+// (RT7-A01-A24), so none is kept. An approved hashtag sits only in an edge
+// gap and is never part of a clause, so it never satisfies or alters a fact.
+export type HashtagAllow = ReadonlySet<string>;
+export const NO_HASHTAGS: HashtagAllow = new Set();
+export function approvedHashtags(policy: Policy, eventId: string): HashtagAllow {
+  const list = policy.hashtags?.[eventId];
+  return Array.isArray(list) ? new Set(list.filter((h) => typeof h === "string")) : NO_HASHTAGS;
 }
 const QUESTION_CH = /[?\u00bf\u203d\u2047-\u2049\u2e2e\uff1f]/u;
 const QUOTE_CH = /["`\u00ab\u00bb\u2018-\u201f\u2039\u203a\u2e42\u300c-\u300f\u301d-\u301f\uff02\uff07]/u;
@@ -358,7 +333,7 @@ const GAP_WORD_Y = /[\p{L}\p{N}]+(?:['\u2019-][\p{L}\p{N}]+)*/uy;
 const HASHTAG_Y = /#([A-Za-z0-9_]+)(?![\p{L}\p{N}_])/uy;
 interface GapLex { ok: boolean; words: number[]; terminators: number[]; questions: number[]; }
 // Lex raw[from, to). Positions returned are relative to `from`.
-function lexGap(raw: string, from: number, to: number, edge: boolean): GapLex {
+function lexGap(raw: string, from: number, to: number, edge: boolean, tags: HashtagAllow): GapLex {
   const r: GapLex = { ok: true, words: [], terminators: [], questions: [] };
   const bad = (): GapLex => ({ ...r, ok: false });
   const lineStart = (i: number) => {
@@ -379,9 +354,9 @@ function lexGap(raw: string, from: number, to: number, edge: boolean): GapLex {
     if (edge && DECOR_EMOJI.has(cp)) { i += cp.length; if (raw[i] === "\ufe0f" && i < to) i++; continue; }
     if (ch === "#") {
       const m = sticky(HASHTAG_Y, i);
-      // a source hashtag is also decoration; verify.ts strips it before any
-      // lexical lifecycle scan so it can never mark a correction
-      if (!edge || !m || !hashtagNeutral(m[1])) return bad();
+      // only an exact admin-approved hashtag, only in an edge gap; verify.ts
+      // strips it before any lexical lifecycle scan so it never marks a correction
+      if (!edge || !m || !tags.has(m[1])) return bad();
       i += m[0].length;
       continue;
     }
@@ -422,7 +397,7 @@ const wordsIn = (gap: string, lex: GapLex, from: number, to: number) =>
   lex.words.filter((p) => p >= from && p < to).map((p) => (gap.slice(p).match(/^[\p{L}\p{N}]+(?:['\u2019-][\p{L}\p{N}]+)*/u) ?? [""])[0]);
 // "Updated:", "Latest change:" at a sentence start; letters and spaces, <= 3 words.
 const HEADING = /^\s*([A-Za-z]+(?: [A-Za-z]+){0,2})\s*:\s*$/;
-export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "source"): Provenance {
+export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "source", tags: HashtagAllow = NO_HASHTAGS): Provenance {
   const fail = (reason: string): Provenance => ({ ok: false, reason, clauses: [], headings: [] });
   if (typeof raw !== "string") return fail("provenance");
   if (!ex || !Array.isArray(ex.clauses)) return fail("provenance");
@@ -446,9 +421,9 @@ export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "sou
     const gap = raw.slice(prevEnd, start);
     const first = k === 0;
     const last = !c;
-    let g = lexGap(raw, prevEnd, start, true);
+    let g = lexGap(raw, prevEnd, start, true, tags);
     const edge = first || last || g.terminators.length > 0;
-    if (!edge) g = lexGap(raw, prevEnd, start, false);
+    if (!edge) g = lexGap(raw, prevEnd, start, false, tags);
     if (!g.ok) return fail("provenance");
     let connector: ExtractedClause["connector"] = null;
     if (edge) {
@@ -588,6 +563,31 @@ function checkSpans(text: string, spans: RoleSpans | undefined, frame?: string):
     context: spans.context?.map((s) => text.slice(s.start, s.end)),
   };
   return { ok: true, roles, list, implied, reflexive };
+}
+
+// Interrogative force by inversion. Only tokens OUTSIDE every role span count,
+// so an auxiliary-spelled word that is content ("Will" as a subject name,
+// "May" inside a date span) is never read as an auxiliary. Two positions mark
+// a question: (a) the clause opens (after at most one coordinator) with an
+// auxiliary that precedes every role span ("Does the workshop include ...",
+// "Is registration open"); (b) on a subject-first frame, an auxiliary sits
+// directly before the subject span ("..., does Hall A hold ..."). An
+// auxiliary after the subject ("The workshop does include snacks", "Hall A
+// has 80 seats") is declarative and unaffected.
+const INVERTING_AUX = /^(do|does|did|is|are|am|was|were|has|have|had|can|could|will|would|shall|should|may|might|must)(n't)?$/;
+function invertedAux(text: string, sc: SpanCheck, frame?: string): boolean {
+  const inRole = (t: Tok) => sc.list.some((n) => t.start < n.span.end && n.span.start < t.end);
+  const toks = tokensOf(text).filter((t) => !inRole(t));
+  const firstRole = Math.min(...sc.list.map((n) => n.span.start), text.length);
+  let lead = toks[0];
+  if (lead && CONNECTOR_WORDS.has(lead.low)) lead = toks[1];
+  if (lead && lead.start < firstRole && INVERTING_AUX.test(lead.low)) return true;
+  const subj = sc.list.find((n) => n.role === "subject")?.span;
+  if (subj && frame !== "F7") {
+    const prev = [...toks].reverse().find((t) => t.end <= subj.start);
+    if (prev && INVERTING_AUX.test(prev.low) && /^\s+$/.test(text.slice(prev.end, subj.start))) return true;
+  }
+  return false;
 }
 
 // Frame order read from span offsets (spec 5.2 step 1). A model that swaps
@@ -880,6 +880,10 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     const outside = ls ? text.slice(0, ls.start) + text.slice(ls.end) : text;
     if (QUESTION_CH.test(outside)) return { ...base, kind: "hold", reason: "question" };
   }
+  // REDTEAM7 invariant 2: sentence force is read BEFORE any function word is
+  // dropped. An auxiliary in subject-inversion position marks the clause
+  // interrogative, punctuation or not (RT7-D19, D21, D22).
+  if (invertedAux(text, sc, c.frame)) return { ...base, kind: "hold", reason: "question" };
 
   // subject (an implied subject is THIS_EVENT and nothing else)
   let subjRes: SubjectRes = { canonical: "THIS_EVENT" };

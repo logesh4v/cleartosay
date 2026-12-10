@@ -4,7 +4,7 @@
 import { randomBytes, createHash } from "node:crypto";
 import type { Slots, SourceFact, VerifyResult, ClaimResult, DatePart } from "./types.ts";
 import type { Extractor } from "./extractor.ts";
-import { typeExtraction, relationDef, bindProvenance, rawUnsafe } from "./pipeline.ts";
+import { typeExtraction, relationDef, bindProvenance, rawUnsafe, approvedHashtags } from "./pipeline.ts";
 import { ratCmp, ratMulInt } from "./parse.ts";
 import type { Policy } from "./pipeline.ts";
 
@@ -303,22 +303,29 @@ function isTainted(taints: Taints, d: Slots, draftEventId: string): boolean {
 // instants. An invalid edge or duplicate id taints every event it touches, so
 // no stale fact is reused past bad metadata (RT6-D01, D09, D10). Valid edges
 // are returned scoped as "eventId|sourceId", never as a bare id.
+// REDTEAM7 invariant 3: identity is the composite (eventId, sourceId)
+// everywhere here. Uniqueness is counted per composite key, so the same local
+// id in two events is two unrelated sources (RT7-P21); a supersedes id is
+// resolved only inside the correcting source's own event, so a cross-event
+// target is "missing" and taints (RT7-E05).
+const srcKey = (eventId: string, sourceId: string) => `${eventId}|${sourceId}`;
 function validSupersession(sources: SourceInput[], taints: Taints): Set<string> {
   const count = new Map<string, number>();
-  for (const s of sources) count.set(s.sourceId, (count.get(s.sourceId) ?? 0) + 1);
-  for (const s of sources) if (count.get(s.sourceId)! > 1) taints.add(taintKey(s.eventId, "*"));
-  const byId = new Map(sources.map((s) => [s.sourceId, s] as const));
+  for (const s of sources) { const k = srcKey(s.eventId, s.sourceId); count.set(k, (count.get(k) ?? 0) + 1); }
+  for (const s of sources) if (count.get(srcKey(s.eventId, s.sourceId))! > 1) taints.add(taintKey(s.eventId, "*"));
+  const byKey = new Map(sources.map((s) => [srcKey(s.eventId, s.sourceId), s] as const));
   const edges = new Set<string>();
   for (const src of sources) {
     if (src.retired) continue;
+    const self = srcKey(src.eventId, src.sourceId);
     for (const id of src.supersedes ?? []) {
-      const t = byId.get(id);
-      const ok = !!t && typeof id === "string" && id !== src.sourceId
-        && count.get(id) === 1 && count.get(src.sourceId) === 1
-        && t.eventId === src.eventId
+      const key = typeof id === "string" ? srcKey(src.eventId, id) : "";
+      const t = key ? byKey.get(key) : undefined;
+      const ok = !!t && key !== self
+        && count.get(key) === 1 && count.get(self) === 1
         && validInstant(src.approvedAt) && validInstant(t.approvedAt)
         && instant(src.approvedAt) > instant(t.approvedAt);
-      if (ok) { edges.add(`${t!.eventId}|${id}`); continue; }
+      if (ok) { edges.add(key); continue; }
       taints.add(taintKey(src.eventId, "*"));
       if (t) taints.add(taintKey(t.eventId, "*"));
     }
@@ -328,7 +335,9 @@ function validSupersession(sources: SourceInput[], taints: Taints): Set<string> 
 
 // A neutral hashtag is decoration (pipeline.ts lexGap); it is removed before
 // any lexical lifecycle scan so "#Update" can never mark a source a correction.
-const stripHashtags = (t: string) => t.replace(/#[A-Za-z]+(?![\p{L}\p{N}_])/gu, " ");
+// Only reached for a source whose provenance bound, so every hashtag in it is
+// admin-approved (any other one fails binding and taints the event).
+const stripHashtags = (t: string) => t.replace(/#[A-Za-z0-9_]+(?![\p{L}\p{N}_])/gu, " ");
 
 function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taints): SourceFact[] {
   const facts: SourceFact[] = [];
@@ -337,7 +346,7 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taint
   for (const src of input.sources) {
     // Raw-text safety runs before the extraction is trusted at all.
     const unsafe = rawUnsafe(src.text);
-    const prov = unsafe ? null : bindProvenance(extractor.extractSource(src.text), src.text, "source");
+    const prov = unsafe ? null : bindProvenance(extractor.extractSource(src.text), src.text, "source", approvedHashtags(input.policy, src.eventId));
     const lexText = stripHashtags(src.text);
     const headings = [...rawHeadings(lexText), ...(prov?.headings ?? [])];
     const unknownHeading = headings.some((h) => !KNOWN_HEADINGS.has(h));
@@ -384,7 +393,7 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taint
     }
   }
   // validated supersedes metadata retires the named (eventId, sourceId) wholesale
-  for (const f of facts) if (supersededKeys.has(`${factEvent.get(f)}|${f.sourceId}`)) f.retired = true;
+  for (const f of facts) if (supersededKeys.has(srcKey(factEvent.get(f)!, f.sourceId))) f.retired = true;
   retireSuperseded(facts);
   return facts;
 }
@@ -400,7 +409,7 @@ export function verify(input: CheckInput, extractor: Extractor): VerifyResult {
   // Raw draft safety before the extraction is trusted (REDTEAM5 A12).
   if (rawUnsafe(input.draft)) return holdAll("unsafe text");
   // Every draft clause must be bound to, and together tile, the raw draft.
-  const prov = bindProvenance(extractor.extractDraft(input.draft, input.eventId), input.draft, "draft");
+  const prov = bindProvenance(extractor.extractDraft(input.draft, input.eventId), input.draft, "draft", approvedHashtags(input.policy, input.eventId));
   if (!prov.ok) return holdAll(prov.reason ?? "provenance");
   const typed = typeExtraction({ clauses: prov.clauses }, input.eventId, input.policy);
 
