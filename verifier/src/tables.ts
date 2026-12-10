@@ -200,6 +200,14 @@ export const EVENT_VOCAB = new Set([
   "moves", "relocated", "relocate", "postponed", "postpone", "previously", "now",
   "still", "online", "ends", "end", "shown", "installs", "doors",
   "ticket", "tickets", "livestream",
+  // REDTEAM3 fix 6: closed list of material-link descriptor nouns. These name
+  // WHICH link ("the slides link", "the recording link") and carry no claim of
+  // their own, so the leftover rule skips them; the link destination is still
+  // the compared slot.
+  "slides", "slide", "recording", "recordings", "signup", "signups",
+  "handbook", "handbooks", "guide", "guides", "form", "forms", "agenda",
+  // REDTEAM3 fix 7: "Q and A" is an ordinary event-section word, not role-bearing.
+  "q", "q&a", "qanda",
 ]);
 
 // Subordinators that make a sentence too_complex. "as" (role marker), "until"/
@@ -228,12 +236,34 @@ export const FRAMING_WORDS = new Set([
 ]);
 
 // Closed function-word list. Tense auxiliaries and modals are NOT here.
+// each/every/all are closed quantifying determiners (REDTEAM3 fix 5): they carry
+// no number of their own, so a leftover "each" must not HOLD a plain post.
 export const FUNCTION_WORDS = new Set([
   "the", "a", "an", "is", "are", "be", "been", "being", "at", "in", "on", "by",
   "to", "of", "for", "with", "and", "or", "but", "as", "that", "this", "it",
   "our", "us", "we", "you", "your", "there", "here", "its", "their",
   "does", "do", // do-support auxiliaries (not tense-bearing)
+  "each", "every", "all",
 ]);
+
+// Closed leading determiners stripped when normalising an object/recipient noun
+// (REDTEAM3 fix 5). Applied to object/recipient surfaces only, never to numbers,
+// statuses or negation.
+export const OBJECT_DETERMINERS = ["a", "an", "the", "each", "every", "all", "our", "this"];
+
+// Closed plural -> singular table for object/recipient head nouns (REDTEAM3
+// fix 5). Only these known inflections normalise; any other plural stays as-is
+// and fails closed, so an unknown plural never silently matches a singular.
+export const NOUN_SINGULAR: Record<string, string> = {
+  guides: "guide", certificates: "certificate", ids: "id",
+  organizers: "organizer", organisers: "organiser", badges: "badge",
+  workbooks: "workbook", vouchers: "voucher", laptops: "laptop",
+  tickets: "ticket", cards: "card", slides: "slide", recordings: "recording",
+  forms: "form", handbooks: "handbook", signups: "signup", labs: "lab",
+  participants: "participant", attendees: "attendee", speakers: "speaker",
+  volunteers: "volunteer", moderators: "moderator", guests: "guest",
+  questions: "question", seats: "seat",
+};
 
 // A tiny 20k-word dictionary is a known shortcut. For the offline core we treat
 // a lowercase alphabetic word as "known" and rely on the leftover-word rule to

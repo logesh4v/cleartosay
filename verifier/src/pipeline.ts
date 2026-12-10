@@ -9,7 +9,7 @@ import {
   MODALITY_CUES, PAST_AUX, FUTURE_AUX, AUTHORITY_CUES,
   EVALUATIVE_PREDICATES, SUBORDINATORS, PRONOUN_SUBJECTS, POSSESSIVE_DETERMINERS,
   FRAMING_WORDS, FUNCTION_WORDS, ASSERTIVE_REPORT_VERBS, HEARSAY_REPORT_VERBS,
-  HEDGE_LABELS, EVENT_VOCAB,
+  HEDGE_LABELS, EVENT_VOCAB, OBJECT_DETERMINERS, NOUN_SINGULAR,
 } from "./tables.ts";
 import { parseNumber, parseDate, parseMoney, normalizeUrl } from "./parse.ts";
 import type { DateOrder } from "./parse.ts";
@@ -55,6 +55,10 @@ const STATUS_VOCAB: Record<string, string> = {
   cancelled: "CANCELLED", canceled: "CANCELLED",
   confirmed: "CONFIRMED", official: "OFFICIAL",
   included: "INCLUDED",
+  // REDTEAM3/2 usefulness: two more binary event statuses real posts use. Added
+  // as closed canonical values only; an unknown status ("pending", "waitlisted",
+  // "active", "shut") still fails closed, and a changed status still conflicts.
+  available: "AVAILABLE", shared: "SHARED",
 };
 function statusCanonical(surface: string): string | null {
   return STATUS_VOCAB[surface.trim().toLowerCase()] ?? null;
@@ -321,7 +325,7 @@ function leftoverCheck(
       const lower = w.toLowerCase();
       if (entityTokens.has(lower)) continue; // an approved alias token (e.g. TypeScript)
       if (/[a-z][A-Z]/.test(w)) return { ok: false, reason: "unknown word" }; // camelCase brand (eBay)
-      if (/^[A-Z]{2,4}$/.test(w)) continue; // short acronym (GPU)
+      if (/^[A-Z]{2,4}s?$/.test(w)) continue; // short acronym, plural allowed (GPU, IDs)
       if (!/^[A-Z]/.test(w)) continue; // lowercase word: leftover rule carries it
       const allowed = w === firstWord || isMonthOrWeekday(lower) || FUNCTION_WORDS.has(lower) || EVENT_VOCAB.has(lower);
       if (!allowed) return { ok: false, reason: "unknown word" };
@@ -345,8 +349,58 @@ function isMonthOrWeekday(w: string): boolean {
   return /^(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(w);
 }
 
-// Type one clause. isSource controls unreduced-vs-hold wording only.
-export function typeClause(c: ExtractedClause, eventId: string, policy: Policy): TypedClause {
+// Light, closed inflection for an object/recipient noun (REDTEAM3 fix 5): lower
+// case, drop one leading determiner, singularise each word only through the
+// closed NOUN_SINGULAR table. Numbers, statuses and negation never pass through
+// here, and an unknown plural keeps its surface (fails closed on match).
+function normalizeNoun(s: string | null | undefined): string | null {
+  if (!s) return s ?? null;
+  let words = s.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length > 1 && OBJECT_DETERMINERS.includes(words[0])) words = words.slice(1);
+  return words.map((w) => NOUN_SINGULAR[w] ?? w).join(" ");
+}
+
+// Role-span integrity (REDTEAM3 P0). Every content role surface Nova proposes
+// must be a present, non-overlapping exact substring of the clause it came from.
+// A fabricated, shifted or invented span (value "2 hours" over "2 sessions",
+// object "certificate" over "snacks") is absent and HOLDs; two distinct surfaces
+// claiming the same characters overlap and HOLD. Only this restores the promise
+// that a corrupted proposal can cause HOLD, never CLEAR. The subject (often the
+// implied THIS_EVENT, not literally present) and the relation verb (matched by
+// lemma, so "opens" stands for "open") are validated by resolution and matching
+// instead, not by span.
+function spanIntegrity(text: string, roles: NonNullable<ExtractedClause["roles"]>): { ok: boolean; reason?: string } {
+  const low = text.toLowerCase();
+  const surfaces: string[] = [];
+  const add = (v?: string | null) => { if (v && v.trim()) surfaces.push(v.trim().toLowerCase()); };
+  add(roles.object); add(roles.recipient); add(roles.value);
+  add(roles.date); add(roles.link); add(roles.status);
+  for (const t of roles.topics ?? []) add(t);
+  for (const c of roles.context ?? []) add(c);
+  // presence
+  for (const s of surfaces) if (!low.includes(s)) return { ok: false, reason: "role span" };
+  // non-overlap: distinct surfaces must each take a disjoint occurrence.
+  const distinct = [...new Set(surfaces)].sort((a, b) => b.length - a.length);
+  const occupied: Array<[number, number]> = [];
+  for (const s of distinct) {
+    let placed = false;
+    let from = 0;
+    for (;;) {
+      const i = low.indexOf(s, from);
+      if (i < 0) break;
+      const span: [number, number] = [i, i + s.length];
+      if (!occupied.some(([lo, hi]) => span[0] < hi && lo < span[1])) { occupied.push(span); placed = true; break; }
+      from = i + 1;
+    }
+    if (!placed) return { ok: false, reason: "role span" };
+  }
+  return { ok: true };
+}
+
+// Type one clause. sentenceText (all clauses of the same sentence joined) is the
+// scope for role-span presence, so a location split off into a sibling clause
+// ("The Data Club meetup - 40 seats in Room 101") still resolves.
+export function typeClause(c: ExtractedClause, eventId: string, policy: Policy, sentenceText?: string): TypedClause {
   const base = { clauseId: c.clauseId, sentenceId: c.sentenceId, text: c.text, connector: c.connector ?? null, sourceFactHint: c.sourceFactHint, hedge: isHedge(c.text) };
   const text = c.text;
 
@@ -501,16 +555,44 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   const lo = leftoverCheck(text, roles, relVerb, consumedCues, policy);
   if (!lo.ok) return { ...base, kind: "hold", reason: lo.reason };
 
-  // subject/object by frame (role order), honoring converse synonyms
+  // Role-span integrity: a surviving fact clause must have every content role
+  // surface present and non-overlapping in its own text (REDTEAM3 P0). This is
+  // the last gate before a clause becomes a typed fact, so every corrupted
+  // proposal that reached here fails closed.
+  // Relation completeness: a relation whose meaning lives in a role cannot have
+  // that role dropped. A corrupted proposal that omits the object of "includes
+  // snacks" to leave the content noun unroled (hidden by EVENT_VOCAB) must HOLD,
+  // not match an equally stripped source (REDTEAM3 token coverage).
+  const hasText = (s?: string | null) => !!(s && s.trim());
+  const OBJECT_RELATIONS = new Set(["INCLUDES", "REQUIRES", "RECEIVES", "REPLACES", "HIRES", "LOCATED_AT", "HAS"]);
+  if (OBJECT_RELATIONS.has(relationId) && !hasText(roles.object)) return { ...base, kind: "hold", reason: "role span" };
+  if (relationId === "ROUTES_TO" && !hasText(roles.recipient)) return { ...base, kind: "hold", reason: "role span" };
+  if (relationId === "GIVES" && !hasText(roles.recipient)) return { ...base, kind: "hold", reason: "role span" };
+
+  const si = spanIntegrity(sentenceText ?? text, roles);
+  if (!si.ok) return { ...base, kind: "hold", reason: si.reason };
+
+  // subject/object by frame (role order), honoring converse synonyms. Object and
+  // recipient nouns pass through light closed inflection (REDTEAM3 fix 5).
   let subject = subjRes.canonical ?? "THIS_EVENT";
-  let object: string | null = roles.object ? resolveSubject(roles.object, policy).canonical ?? roles.object.toLowerCase() : null;
-  let recipient: string | null = roles.recipient ? resolveSubject(roles.recipient, policy).canonical ?? null : null;
+  let object: string | null = roles.object ? normalizeNoun(resolveSubject(roles.object, policy).canonical ?? roles.object) : null;
+  let recipient: string | null = roles.recipient ? normalizeNoun(resolveSubject(roles.recipient, policy).canonical ?? roles.recipient) : null;
   if (converse) {
     // converse synonym keeps the DECLARED order: subject stays the surface subject.
     // (handled by the stub placing surfaces in declared order)
   }
-  // F9 status: authority carries FREE/OPEN/etc; object cleared
-  if (relationId === "STATUS" && roles.status) object = null;
+  // F9 status: authority carries FREE/OPEN/etc; object cleared. Statuses whose
+  // cue is not in AUTHORITY_CUES (AVAILABLE/SHARED) get their canonical tag from
+  // the status role here, so a changed status still differs instead of both
+  // collapsing to an empty authority set.
+  if (relationId === "STATUS" && roles.status) {
+    object = null;
+    const canon = statusCanonical(roles.status);
+    if (canon && !authority.some((t) => t.tag === canon && t.target === "self")) {
+      authority.push({ tag: canon, target: "self" });
+      authority.sort((a, b) => (a.tag + a.target).localeCompare(b.tag + b.target));
+    }
+  }
   // F10 enumeration: fold the item set into one normalized object, keeping the
   // conjunction/disjunction operator so "Kiro or Bedrock" != "Kiro and Bedrock"
   // (REDTEAM A28, A31).
@@ -588,6 +670,10 @@ export function applyTaint(clauses: TypedClause[]): TypedClause[] {
 }
 
 export function typeExtraction(ex: Extraction, eventId: string, policy: Policy): TypedClause[] {
-  const typed = ex.clauses.map((c) => typeClause(c, eventId, policy));
+  const sentenceText = new Map<string, string>();
+  for (const c of ex.clauses) {
+    sentenceText.set(c.sentenceId, `${sentenceText.get(c.sentenceId) ?? ""} ${c.text}`.trim());
+  }
+  const typed = ex.clauses.map((c) => typeClause(c, eventId, policy, sentenceText.get(c.sentenceId)));
   return applyTaint(typed);
 }

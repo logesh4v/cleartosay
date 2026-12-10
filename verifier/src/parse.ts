@@ -35,6 +35,11 @@ export function parseNumber(surface: string): NumberParse {
   const s = surface.trim().toLowerCase();
   if (!s) return { value: null, relative: false };
 
+  // Internal whitespace between digits is never a supported grouping format:
+  // "1 000" is a malformed number, not 1000 (REDTEAM3 A61). Word numbers
+  // ("one hundred") have no digit-space-digit run and are unaffected.
+  if (/\d\s+\d/.test(s)) return { value: null, relative: false, malformed: true };
+
   // A comma-bearing token must be valid thousands grouping: 1-3 digits then
   // groups of exactly 3. "8,0" is a malformed number, not 80 (REDTEAM A50).
   if (/,/.test(s) && /\d/.test(s)) {
@@ -306,13 +311,17 @@ export function parseMoney(surface: string): MoneyParse {
   return { value: amount, unit };
 }
 
-// URL normalization: scheme+host lower-cased, trailing slash dropped, path kept.
+// URL normalization: scheme+host compared case-insensitively, the rest exactly.
+// The fragment is kept, so "/watch#room-a" and "/watch#room-b" stay distinct
+// (REDTEAM3 A46); dropping it let two different anchors compare equal. Only a
+// bare trailing slash on the path is normalised away (REDTEAM3 C25).
 export function normalizeUrl(u: string): string {
   try {
     const url = new URL(u.trim());
     let path = url.pathname.replace(/\/$/, "");
-    return `${url.protocol.toLowerCase()}//${url.host.toLowerCase()}${path}${url.search}`;
+    return `${url.protocol.toLowerCase()}//${url.host.toLowerCase()}${path}${url.search}${url.hash}`;
   } catch {
-    return u.trim();
+    // a plain material location ("Event Page") is case-insensitive (REDTEAM3 C26).
+    return u.trim().toLowerCase();
   }
 }

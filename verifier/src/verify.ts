@@ -43,6 +43,17 @@ function instant(iso: string): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
+// Duration in a single base unit: seconds (REDTEAM3 fix 4). second/minute/hour
+// convert exactly (1.5 hours = 90 minutes = 5400 seconds), never rounded. Any
+// other unit returns null and the literal unit+number comparison stands.
+const DURATION_FACTOR: Record<string, number> = { second: 1, minute: 60, hour: 3600 };
+function durationSeconds(s: Slots): number | null {
+  if (s.number === null || s.number === undefined) return null;
+  const f = s.unit ? DURATION_FACTOR[s.unit] : undefined;
+  if (f === undefined) return null;
+  return s.number * f;
+}
+
 function datesDiffer(a: DatePart | null | undefined, b: DatePart | null | undefined): boolean {
   if (!a && !b) return false;
   if (!a || !b) return true;
@@ -95,8 +106,14 @@ function subjectMatch(a: Slots, b: Slots): boolean {
 // Named slot differences between a draft claim and a source fact (same subject+relation).
 function diffSlots(d: Slots, f: Slots): string[] {
   const diffs: string[] = [];
-  if ((d.unit ?? null) !== (f.unit ?? null)) diffs.push("unit");
-  if ((d.number ?? null) !== (f.number ?? null)) diffs.push("number");
+  const dSec = durationSeconds(d), fSec = durationSeconds(f);
+  if (dSec !== null && fSec !== null) {
+    // both durations: compare on the base unit, so 1.5 hours == 90 minutes.
+    if (dSec !== fSec) diffs.push("number");
+  } else {
+    if ((d.unit ?? null) !== (f.unit ?? null)) diffs.push("unit");
+    if ((d.number ?? null) !== (f.number ?? null)) diffs.push("number");
+  }
   if ((d.comparator ?? "EQ") !== (f.comparator ?? "EQ")) diffs.push("comparator");
   if ((d.object ?? null) !== (f.object ?? null)) diffs.push("object");
   if ((d.recipient ?? null) !== (f.recipient ?? null)) diffs.push("recipient");
@@ -170,6 +187,10 @@ function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean): { verd
 
   if (matches.length >= 1) {
     const matched = matches[0];
+    // A matched source whose approvedAt did not parse is a source error: its
+    // instant is unknowable, so the dependent claim fails closed rather than
+    // treating the timestamp as epoch zero (REDTEAM3 P0 fix 3).
+    if (matched.badTimestamp) return { verdict: "HOLD", reason: "source error", nearest: matched.sourceId };
     // supersession: a scheduled FUTURE match made stale by a newer PAST fact
     if (scheduled(matched.slots.relation) && matched.slots.tense === "FUTURE") {
       const newerPast = K.some((f) => f.slots.tense === "PAST" && instant(f.approvedAt) > instant(matched.approvedAt));
@@ -209,6 +230,7 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor): SourceFact[]
     const ex = extractor.extractSource(src.text);
     const typed = typeExtraction(ex, src.eventId, input.policy);
     const marked = CORRECTION_MARKER.test(src.text);
+    const badTimestamp = Number.isNaN(Date.parse(src.approvedAt));
     for (const t of typed) {
       if (t.kind !== "fact" || !t.slots) continue; // framing/hold/unreduced support nothing
       facts.push({
@@ -217,6 +239,7 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor): SourceFact[]
         clauseSpan: t.text,
         eventId: t.slots.eventId ?? src.eventId,
         approvedAt: src.approvedAt,
+        badTimestamp,
         retired: src.retired,
         dependent: t.dependent,
         marked,

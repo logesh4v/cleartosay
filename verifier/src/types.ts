@@ -84,6 +84,7 @@ export interface SourceFact {
   clauseSpan: string;
   eventId: string; // event scope or ORG_WIDE
   approvedAt: string; // ISO date; newer wins
+  badTimestamp?: boolean; // approvedAt did not parse: a source error, backs nothing cleanly
   retired?: boolean;
   unreduced?: boolean; // supports nothing (too_complex / tainted / ambiguous)
   dependent?: boolean; // part of a coordinate structure: backs only a dependent claim
