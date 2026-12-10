@@ -308,6 +308,14 @@ export function approvedHashtags(policy: Policy, eventId: string): HashtagAllow 
   return Array.isArray(list) ? new Set(list.filter((h) => typeof h === "string")) : NO_HASHTAGS;
 }
 const QUESTION_CH = /[?\u00bf\u203d\u2047-\u2049\u2e2e\uff1f]/u;
+// "#", full-width "＃" and small "﹟": any of them inside a clause HOLDs.
+const HASH_CH = /[#\uff03\ufe5f]/u;
+// A LINK span is a validated URL only when it is one whole http(s) URL; a
+// plain material location ("on the event page") is not, so "#" in it HOLDs.
+function isHttpUrl(s: string): boolean {
+  if (!/^https?:\/\/[^\s]+$/i.test(s) || /[\uff03\ufe5f]/u.test(s)) return false;
+  try { const u = new URL(s); return (u.protocol === "http:" || u.protocol === "https:") && !!u.host; } catch { return false; }
+}
 const QUOTE_CH = /["`\u00ab\u00bb\u2018-\u201f\u2039\u203a\u2e42\u300c-\u300f\u301d-\u301f\uff02\uff07]/u;
 // Raw-text quotation: any quote mark, or a straight/curly single quote that is
 // not an apostrophe between two letters ("Asha's"). Fail-closed: a possessive
@@ -574,19 +582,46 @@ function checkSpans(text: string, spans: RoleSpans | undefined, frame?: string):
 // directly before the subject span ("..., does Hall A hold ..."). An
 // auxiliary after the subject ("The workshop does include snacks", "Hall A
 // has 80 seats") is declarative and unaffected.
-const INVERTING_AUX = /^(do|does|did|is|are|am|was|were|has|have|had|can|could|will|would|shall|should|may|might|must)(n't)?$/;
-function invertedAux(text: string, sc: SpanCheck, frame?: string): boolean {
-  const inRole = (t: Tok) => sc.list.some((n) => t.start < n.span.end && n.span.start < t.end);
-  const toks = tokensOf(text).filter((t) => !inRole(t));
-  const firstRole = Math.min(...sc.list.map((n) => n.span.start), text.length);
-  let lead = toks[0];
-  if (lead && CONNECTOR_WORDS.has(lead.low)) lead = toks[1];
-  if (lead && lead.start < firstRole && INVERTING_AUX.test(lead.low)) return true;
-  const subj = sc.list.find((n) => n.role === "subject")?.span;
-  if (subj && frame !== "F7") {
-    const prev = [...toks].reverse().find((t) => t.end <= subj.start);
-    if (prev && INVERTING_AUX.test(prev.low) && /^\s+$/.test(text.slice(prev.end, subj.start))) return true;
-  }
+const INVERTING_AUX = /^(do|does|did|is|are|am|was|were|has|have|had|can|could|will|would|shall|should|may|might|must)(n['\u2019]t)?$/;
+// REDTEAM8 invariant 3: closed tag words that turn a statement into a
+// confirmation question when they follow the final factual role after a comma.
+const TAG_WORDS = new Set(["right", "correct", "yes", "yeah", "no", "ok", "okay", "eh", "true", "innit"]);
+// REDTEAM8 invariant 2: force is read from RAW token order. No role-span token
+// is removed first: a token counts as an auxiliary when it lies outside every
+// role span OR inside the relation-verb span (an auxiliary-spelled relation,
+// "Has Hall A 80 seats", RT8-B12/B13, is still an auxiliary in front of its
+// subject). Content spans (subject/object/date/...) never yield an auxiliary,
+// so "Will" as a name or "May" in a date is content. The anchor is the start
+// of the subject noun phrase: the subject span, or the object span for the
+// F7 passive (the agent sits after "by"), or the first role span when the
+// subject is implied. ANY auxiliary before the anchor marks the clause
+// interrogative, wherever it sits ("Please can all participants ...",
+// RT8-B18); only a report-frame prefix ("X confirmed that") is exempt.
+// Tags: an auxiliary after the last role span ("..., does it", "..., isn't
+// it"), or a closed tag word after a comma there ("..., right"), is a tag
+// question (RT8-B21-B28).
+function invertedAux(text: string, sc: SpanCheck, frame?: string, floor = 0, cond?: { start: number; end: number }): boolean {
+  const inSpan = (t: Tok, sp: Span) => t.start < sp.end && sp.start < t.end;
+  const auxable = (t: Tok) => !sc.list.some((n) => n.role !== "relationVerb" && inSpan(t, n.span));
+  // a code-derived "when/who/which ..." condition is its own compared context;
+  // its words are not this clause's force (up to the first comma after it, so
+  // a tag after the condition is still read: "..., when X, isn't it")
+  const toks = tokensOf(text).filter((t) => t.start >= floor && !(cond && t.start >= cond.start && t.end <= cond.end));
+  const spanOf = (role: string) => sc.list.find((n) => n.role === role)?.span;
+  const anchorSpan = frame === "F7" ? spanOf("object") : spanOf("subject");
+  // implied subject: the anchor is the first content token of the clause (not
+  // an auxiliary, function, framing or connector word), so "Is the guide link
+  // https://..." is a question and "The guide link is https://..." is not
+  const firstContent = toks.find((t) => !INVERTING_AUX.test(t.low) && !FUNCTION_WORDS.has(t.low)
+    && !FRAMING_WORDS.has(t.low) && !CONNECTOR_WORDS.has(t.low));
+  const anchor = anchorSpan?.start
+    ?? Math.min(firstContent?.start ?? text.length, ...sc.list.map((n) => n.span.start));
+  if (toks.some((t) => t.end <= anchor && auxable(t) && INVERTING_AUX.test(t.low))) return true;
+  const lastEnd = Math.max(...sc.list.map((n) => n.span.end), 0);
+  const tail = toks.filter((t) => t.start >= lastEnd);
+  if (tail.some((t) => INVERTING_AUX.test(t.low))) return true;
+  const afterComma = /,/.test(text.slice(lastEnd));
+  if (afterComma && tail.some((t) => TAG_WORDS.has(t.low))) return true;
   return false;
 }
 
@@ -604,6 +639,9 @@ function frameOrderOk(frame: string | undefined, text: string, sc: SpanCheck): b
     if (s < 0 || o < 0 || by < 0) return true;
     return o < by && s > by; // OBJ ... by SUBJ
   }
+  // REDTEAM8 invariant 2: on every subject-first frame the subject precedes
+  // the relation verb ("Has Hall A 80 seats" is not an F1 declarative).
+  if (frame !== "F7" && s >= 0 && v >= 0 && s > v) return false;
   if (frame === "F8") {
     if (s < 0 || v < 0 || r < 0) return true;
     if (sc.reflexive) return s < v;
@@ -723,6 +761,7 @@ function leftoverCheck(
   roleSpans: Array<[number, number]>,
   consumedCuePhrases: string[],
   policy: Policy,
+  invitationEnd = -1,
 ): { ok: boolean; reason?: string; unknown?: boolean; residue?: string[] } {
   const toks = tokensOf(text);
   const ranges: Array<[number, number]> = [...covered];
@@ -788,7 +827,17 @@ function leftoverCheck(
     if (QUANT_WORDS.has(t)) { leftovers.push(t); continue; }
     if (EVENT_VOCAB.has(t)) { runHasVocab = true; continue; }
     if (FUNCTION_WORDS.has(t)) continue;
-    if (FRAMING_WORDS.has(t)) continue; // greeting / CTA words carry no claim
+    // REDTEAM8 invariant 4: framing/CTA vocabulary is NOT discarded inside a
+    // fact clause. "Join us, entry is free" carries imperative force in the
+    // same clause, so an uncovered framing word is residue and HOLDs
+    // (RT8-C09-C11). A clause made only of framing words still takes the
+    // framing path (isFraming) before any fact typing. The one exception is
+    // the invitation frame of an implied-subject clause: "Join us at Hall B"
+    // (spec named TN4/T12) has no subject of its own, the invitation IS the
+    // THIS_EVENT schema, so framing words before its first role are allowed.
+    // A clause with its own subject never gets this, so "Join us, entry is
+    // free" HOLDs.
+    if (FRAMING_WORDS.has(t) && tk.end <= invitationEnd) continue;
     leftovers.push(t); // a numeral or relation word no span covered is NOT discarded
   }
   flush();
@@ -879,11 +928,19 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     const ls = sc.list.find((n) => n.role === "link")?.span;
     const outside = ls ? text.slice(0, ls.start) + text.slice(ls.end) : text;
     if (QUESTION_CH.test(outside)) return { ...base, kind: "hold", reason: "question" };
+    // REDTEAM8 invariant 1: an approved hashtag is edge-gap decoration only.
+    // Any hash sign inside a clause (bound role or uncovered text), outside a
+    // LINK span that the link grammar validates as a URL, HOLDs (RT8-A22-A24).
+    if (HASH_CH.test(outside)) return { ...base, kind: "hold", reason: "hashtag in clause" };
+    if (ls && HASH_CH.test(text.slice(ls.start, ls.end)) && !isHttpUrl(text.slice(ls.start, ls.end))) {
+      return { ...base, kind: "hold", reason: "hashtag in clause" };
+    }
   }
   // REDTEAM7 invariant 2: sentence force is read BEFORE any function word is
   // dropped. An auxiliary in subject-inversion position marks the clause
   // interrogative, punctuation or not (RT7-D19, D21, D22).
-  if (invertedAux(text, sc, c.frame)) return { ...base, kind: "hold", reason: "question" };
+  const condRange = cond ? { start: cond.start, end: (() => { const k = text.indexOf(",", cond.start); return k < 0 ? text.length : k; })() } : undefined;
+  if (invertedAux(text, sc, c.frame, reportHandled ? rf.prefixEnd : 0, condRange)) return { ...base, kind: "hold", reason: "question" };
 
   // subject (an implied subject is THIS_EVENT and nothing else)
   let subjRes: SubjectRes = { canonical: "THIS_EVENT" };
@@ -1050,7 +1107,8 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   }
 
   // leftover + unknown-word check
-  const lo = leftoverCheck(text, roles, covered, sc.list.map((n) => [n.span.start, n.span.end] as [number, number]), consumedCues, policy);
+  const lo = leftoverCheck(text, roles, covered, sc.list.map((n) => [n.span.start, n.span.end] as [number, number]), consumedCues, policy,
+    sc.implied ? Math.min(...sc.list.map((n) => n.span.start), text.length) : -1);
   if (!lo.ok) return { ...base, subjectKey, kind: "hold", reason: lo.reason };
 
   // Role-span integrity: a surviving fact clause must have every content role

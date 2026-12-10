@@ -146,7 +146,7 @@ function diffSlots(d: Slots, f: Slots): string[] {
   if (!setEq(d.context, f.context)) diffs.push("context");
   if (foldTense(d) !== foldTense(f)) diffs.push("tense");
   if ((d.modality ?? "REALIS") !== (f.modality ?? "REALIS")) diffs.push("modality");
-  if ((d.residue ?? []).join("|") !== (f.residue ?? []).join("|")) diffs.push("residue");
+  if (JSON.stringify(d.residue ?? []) !== JSON.stringify(f.residue ?? [])) diffs.push("residue");
   return diffs;
 }
 
@@ -287,7 +287,12 @@ export function validInstant(s: unknown): boolean {
 // readable, and every claim on a tainted key HOLDs. Stale facts are never
 // reused past an unreadable update.
 export type Taints = Set<string>;
-const taintKey = (eventId: string, subject: string) => `${eventId}|${subject}`;
+// REDTEAM8 invariant 5: identity tuples are JSON-encoded arrays, never a
+// delimiter join, so ("E|local", "x") and ("E", "local|x") stay distinct
+// (RT8-P25). The same encoding is used for taints, counts, lookup, edges and
+// retirement.
+const tupleKey = (...parts: string[]) => JSON.stringify(parts);
+const taintKey = (eventId: string, subject: string) => tupleKey(eventId, subject);
 function isTainted(taints: Taints, d: Slots, draftEventId: string): boolean {
   for (const ev of new Set([d.eventId ?? draftEventId, draftEventId])) {
     if (taints.has(taintKey(ev, "*")) || taints.has(taintKey(ev, d.subject))) return true;
@@ -308,7 +313,7 @@ function isTainted(taints: Taints, d: Slots, draftEventId: string): boolean {
 // id in two events is two unrelated sources (RT7-P21); a supersedes id is
 // resolved only inside the correcting source's own event, so a cross-event
 // target is "missing" and taints (RT7-E05).
-const srcKey = (eventId: string, sourceId: string) => `${eventId}|${sourceId}`;
+const srcKey = (eventId: string, sourceId: string) => tupleKey(eventId, sourceId);
 function validSupersession(sources: SourceInput[], taints: Taints): Set<string> {
   const count = new Map<string, number>();
   for (const s of sources) { const k = srcKey(s.eventId, s.sourceId); count.set(k, (count.get(k) ?? 0) + 1); }
