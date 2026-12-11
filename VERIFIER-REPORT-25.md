@@ -1,25 +1,27 @@
 # VERIFIER-REPORT-25 - fix round 24 against REDTEAM-24
 
-Date: 2026-12-11 IST. Branch `feat/verifier-core`, started from `1f66a6d`. Not pushed. `PROBE.md`, `ROUND17-QUESTION.md` and `ROUND17-WIP.patch` were not touched. No existing test or fixture was edited.
+Date: 2026-12-11 IST. Branch `feat/verifier-core`, started from `1f66a6d`. Not pushed. `PROBE.md`, `ROUND17-QUESTION.md` and `ROUND17-WIP.patch` were not touched. No existing test or fixture was edited, except the one ruled `CONSUME_SITES` row in `invariants10.test.ts` (see the ruling below).
 
 ## Result
 
 - REDTEAM-24: **0/60 false CLEAR** (was 24), **3/50 false HOLD** (was 7). The 3 left are the apposition/adjunct posts RT24-R05, R06, R07.
 - 0 false CLEAR in every other suite except the 5 ruled RT23-E19..E23 hedge-equality failures, which are unchanged.
-- Full run: 3547 tests, 3464 pass, **83 fail** = 79 known + 3 RT24 holds + **1 new failure in `invariants10.test.ts`** (see "Bar conflict" below). No other suite changed.
+- Full run: 3547 tests, 3465 pass, **82 fail** = 79 known + 3 RT24 apposition holds. No other suite changed.
 
-## Bar conflict (needs a ruling)
+## Conductor ruling (fix round 24): the `remains` consume site
 
-The brief asks for "remains" as a STATUS copula and for the source-scan guard to be extended for every new consume site. The fixture `RT24-R08` (`Registration remains open.`) gives no verb span, so the word can only be accepted by covering it in `typeClause`. That is a new consume site. The existing guard `inv10 source walk: every consume/skip site is listed and allowlist-gated` (`verifier/test/invariants10.test.ts:28-41`, `:48-52`) compares the site list exactly and cannot be edited under this round's rules. So the two bars cannot both hold:
+The brief asked for `remains` as a STATUS copula, and also asked that the source-scan guard be extended for every new consume site. `RT24-R08` (`Registration remains open.`) gives no verb span, so the word can only be accepted by covering it in `typeClause`. The existing guard `inv10 source walk` (`verifier/test/invariants10.test.ts`) compares the site list exactly, so the new site failed it (first pass: 83 fail).
 
-| HEAD state | RT24 false HOLD | `invariants10` |
-|---|---|---|
-| with `4142913` (current) | 3/50, meets bar | 1 failure (new site not in its table) |
-| `4142913` reverted (= `57e81a1` + tests) | 4/50, misses bar by R08 | 0 failures |
+The conductor ruled: first try to route `remains` through the existing STATUS copula consume site; if that is not clean, add exactly one `CONSUME_SITES` row to `invariants10.test.ts`, as the guard's intended upkeep (same as fix round 22). Conditions: the site consumes only from a closed table, the row says so in plain words, and no other line of `invariants10` or any other existing test changes. Keep `4142913`.
 
-Recommendation: allow one row added to `CONSUME_SITES` in `invariants10.test.ts` for the line `if (m && ss) covered.push([ss.end + m[1].length, ss.end + m[1].length + m[2].length]);` with gate "exact `remains`/`remain` gap between subject and status span (STATUS_COPULA_GAP)". The site is already listed and anchored by the new guard in `invariants24.test.ts`. If that is refused, `git revert 4142913` and drop the two copula/guard assertions in `invariants24.test.ts`; R08 then stays a documented fail-closed limit.
+There is no existing positional copula site to route through. `is`/`are`/`be` are accepted by the global `FUNCTION_WORDS` skip in `leftoverCheck`. Adding `remains` there would accept it anywhere in a clause (`Registration is open remains.`), which is a new global skip and not clean. So I took the second option. The one added row, with its comment line, is the whole diff of `invariants10.test.ts` (2 insertions, 0 deletions):
 
-I did not hide the site in a helper to dodge the line scan; that would defeat the guard.
+```text
+// REDTEAM24 (conductor ruling, fix round 24): STATUS copula "remains"/"remain"
+"if (m && ss) covered.push([ss.end + m[1].length, ss.end + m[1].length + m[2].length]);": "closed copula word list (remains, remain) in STATUS_COPULA_GAP, only when it is the whole gap between the subject span and the status span",
+```
+
+No other existing test or fixture was changed. `inv10 source walk` passes again (83/83).
 
 ## Commits
 
@@ -29,7 +31,8 @@ I did not hide the site in a helper to dodge the line scan; that would defeat th
 | `57e81a1` | fixes 1-5 and noon/midnight (`pipeline.ts`, `verify.ts`, `parse.ts`) |
 | `4142913` | `remains`/`remain` STATUS copula (`pipeline.ts`, `tables.ts`) |
 | `3f8bdae` | `verifier/test/invariants24.test.ts` (21 tests) |
-| this report | `VERIFIER-REPORT-25.md` |
+| `52b0f4e` | first version of this report (bar conflict raised) |
+| this commit | ruled `CONSUME_SITES` row in `invariants10.test.ts`; this report updated with the ruling |
 
 On the pre-fix code (`253cd07`), 11 of the 21 new tests fail. The other 10 are controls.
 
@@ -51,7 +54,7 @@ On the pre-fix code (`253cd07`), 11 of the 21 new tests fail. The other 10 are c
 
 ## Per-suite counts
 
-`node --test test/*.test.ts` on Node v22.23.2: tests 3547, pass 3464, fail 83. Per file (`node --test <file>`), compared with `253cd07`:
+`node --test test/*.test.ts` on Node v22.23.2: tests 3547, pass 3465, fail 82. Per file (`node --test <file>`), compared with `253cd07`:
 
 | Suite | tests | pass | fail | fail at 253cd07 |
 |---|---|---|---|---|
@@ -61,7 +64,7 @@ On the pre-fix code (`253cd07`), 11 of the 21 new tests fail. The other 10 are c
 | fuzz_spans | 26 | 26 | 0 | 0 |
 | invariants | 24 | 24 | 0 | 0 |
 | invariants6 / 7 / 8 / 9 | 31 / 24 / 14 / 19 | all | 0 | 0 |
-| invariants10 | 83 | 82 | **1** | 0 |
+| invariants10 | 83 | 83 | 0 | 0 |
 | invariants14-23 | 4/16/13/10/12/8/4/4/164/17 | all | 0 | 0 |
 | invariants24 (new) | 21 | 21 | 0 | n/a |
 | kinds / named / provenance / smoke | 28 / 76 / 13 / 6 | all | 0 | 0 |
@@ -86,7 +89,7 @@ On the pre-fix code (`253cd07`), 11 of the 21 new tests fail. The other 10 are c
 | redteam23 | 111 | 106 | 5 | 5 (ruled E19-E23) |
 | redteam24 | 111 | 108 | 3 | 31 |
 
-Aggregate lines: every `falseCLEAR=` is 0 (RT, RT2-RT22, RT24) except RT23's ruled 5. False HOLD: RT10 9/45, RT11 13/45, RT12 8/45, RT13 9/45, RT14 9/45, RT15 3/45, RT16 3/50, RT18 2/50, RT17 and RT19-RT23 0/50, RT24 3/50. The set of failing test names equals the `253cd07` set, minus the 28 RT24 tests now passing, plus the one inv10 guard test.
+Aggregate lines: every `falseCLEAR=` is 0 (RT, RT2-RT22, RT24) except RT23's ruled 5. False HOLD: RT10 9/45, RT11 13/45, RT12 8/45, RT13 9/45, RT14 9/45, RT15 3/45, RT16 3/50, RT18 2/50, RT17 and RT19-RT23 0/50, RT24 3/50. The set of failing test names equals the `253cd07` set, minus the 28 RT24 tests now passing. No test fails that passed at `253cd07`.
 
 ## Risks
 
