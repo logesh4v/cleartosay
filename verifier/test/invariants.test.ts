@@ -196,13 +196,19 @@ test("INV5 any source with a malformed approvedAt taints what it names", () => {
     assert.equal(r.verdict, "HOLD", bad);
   }
 });
-test("INV5 controls: a readable agreeing update and an unmarked untypable source do not taint", () => {
+test("INV5 control: a readable agreeing update does not taint", () => {
   const agree = run("The workshop includes labs.", SRC_LABS.ex, [OLD, { text: "Updated: The workshop includes labs.", approvedAt: "2027-05-02", ex: includes("The workshop includes labs", "The workshop", "labs") }]);
   assert.equal(agree.verdict, "CLEAR", agree.reason);
+});
+// REDTEAM13 reverses the old "unmarked untypable source does not taint"
+// control: an approved source with an unreadable clause is quarantined, marked
+// or not, and taints the subjects it names.
+test("INV5 (REDTEAM13) an unmarked untypable source taints the subject it names", () => {
   const t = "the workshop swaps labs for talks";
   const noise = run("The workshop includes labs.", SRC_LABS.ex, [OLD, { text: `${t}.`, approvedAt: "2027-05-02",
     ex: { clauses: [clause(t, "F6", { subject: at(t, "the workshop"), relationVerb: at(t, "swaps"), object: at(t, "talks") })] } }]);
-  assert.equal(noise.verdict, "CLEAR", noise.reason);
+  assert.equal(noise.verdict, "HOLD");
+  assert.equal(noise.reason, "tainted source");
 });
 
 // ---- invariant 6: full URL and material identity -------------------------

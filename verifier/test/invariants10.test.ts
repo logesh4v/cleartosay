@@ -30,7 +30,7 @@ const CONSUME_SITES: Record<string, string> = {
   "if (cmp) { comparator = cmp.cmp; consumedCues.push(cmp.phrase); }": "closed COMPARATOR_CUES phrase, typed into the comparator slot",
   "if (hasWord(lowN, cue)) consumedCues.push(cue);": "closed NEGATION_CUES, typed into the negation slot",
   "if (mod) { modality = mod.modality; consumedCues.push(mod.phrase); }": "closed MODALITY_CUES, typed into the modality slot",
-  "for (const a of [...FUTURE_AUX, ...PAST_AUX]) if (hasWord(text, a)) consumedCues.push(a);": "closed tense auxiliaries, typed into the tense slot",
+  "for (const a of [...FUTURE_AUX, ...PAST_AUX]) if (hasWord(coreForNeg, a)) consumedCues.push(a);": "closed tense auxiliaries of the asserted core, typed into the tense slot",
   "for (const p of authRes.phrases) consumedCues.push(p);": "closed AUTHORITY_CUES, typed into the authority slot",
   "if (nr.detRange) covered.push(nr.detRange);": "closed DETERMINER table, typed into quant",
   "covered.push(...lm.ranges);": "closed MATERIAL_NOUNS, typed into link identity",
@@ -53,7 +53,7 @@ test("inv10 source walk: every consume/skip site is listed and allowlist-gated",
   for (const s of Object.keys(CONSUME_SITES).slice(0, 2)) assert.ok(tc.indexOf(s) > gate, `${s} precedes the gate`);
   // the consumed condition text is exactly the range that was classified
   assert.match(tc, /const condPhrase = condRange \? text\.slice\(condRange\.start, condRange\.end\)/);
-  assert.match(tc, /const exclusions = forceExclusions\(text, rf, condRange, policy\);/);
+  assert.match(tc, /const exclusions = forceExclusions\(text, rf, condRange, policy, sc\.list\);/);
   // leftoverCheck skips only these closed-set tokens
   // (the token loop only; the entity loop above it skips a check, not text)
   const lo = body("leftoverCheck").split("for (const tk of toks)")[1] ?? "";
@@ -65,7 +65,7 @@ test("inv10 source walk: every consume/skip site is listed and allowlist-gated",
   assert.match(rp, /if \(parseReportPrefix\(text, thatIdx, policy\)\) return "declarative";/);
   const cc = body("classifyCondition");
   assert.equal((cc.match(/"declarative"/g) ?? []).length, 1);
-  assert.match(cc, /return parseConditionRange\(text, range\) \? "declarative" : "unparsed";/);
+  assert.match(cc, /return parseConditionRange\(text, range, boundSubject\(text, range\.start, list\)\) \? "declarative" : "unparsed";/);
   // the old denylist helpers are gone
   assert.doesNotMatch(code, /REQUEST_WORDS|WH_WORDS\b/);
 });
@@ -325,12 +325,15 @@ test("inv12 every condition verb accepts exactly its listed subject/object class
     for (const [sw, s] of nouns) {
       if (form === "s" && s.num !== "sg") continue; // agreement is tested elsewhere
       const subjOk = (pred: (sh: (typeof shapes)[number]) => boolean) => shapes.some((sh) => sh.subj.has(s.cls) && pred(sh));
-      // intransitive (sell needs its particle)
+      // intransitive: bare only when no particle is required; a particle only
+      // when that lemma's shape lists it (REDTEAM13)
       const intr = `Entry is free when the ${sw} ${vw}`;
-      const intrOut = `${intr} out`;
       const r = (x: string) => parseConditionRange(x, { start: x.indexOf("when"), end: x.length });
-      assert.equal(r(intr), subjOk((sh) => sh.obj === null && !sh.particle), intr); n++;
-      assert.equal(r(intrOut), subjOk((sh) => sh.obj === null), intrOut); n++;
+      assert.equal(r(intr), subjOk((sh) => sh.obj === null && !sh.particleRequired), intr); n++;
+      for (const p of [...t.CONDITION_PARTICLES, "away", "off", "in"]) {
+        const withP = `${intr} ${p}`;
+        assert.equal(r(withP), subjOk((sh) => sh.obj === null && !!sh.particles?.has(p)), withP); n++;
+      }
       for (const [ow, o] of nouns) {
         const tr = `${intr} the ${ow}`;
         assert.equal(r(tr), subjOk((sh) => !!sh.obj && sh.obj.has(o.cls)), tr); n++;
@@ -343,7 +346,9 @@ test("inv12 every condition verb accepts exactly its listed subject/object class
 test("inv12 who/which agreement reads only the closed noun-number table", async () => {
   const { parseConditionRange } = await import("../src/pipeline.ts");
   const t = await import("../src/tables.ts");
-  const r = (x: string) => parseConditionRange(x, { start: x.indexOf("which"), end: x.indexOf(",", x.indexOf("which")) });
+  // the bound subject is the "The <w>" span right before ", which"
+  const r = (x: string) => parseConditionRange(x, { start: x.indexOf("which"), end: x.indexOf(",", x.indexOf("which")) },
+    { start: 0, end: x.indexOf(","), surface: x.slice(0, x.indexOf(",")) });
   const words = [...Object.keys(t.NOUN_NUMBER), "glass", "campuses", "address", "alumni", "fish", "sheep", "criteria", "bonus", "kids", "folks"];
   for (const w of words) {
     const num = Object.hasOwn(t.NOUN_NUMBER, w) ? t.NOUN_NUMBER[w] : undefined;
@@ -361,5 +366,122 @@ test("inv12 one-letter Roman numerals are never condition name ids", async () =>
   for (const h of t.CONDITION_NAME_HEADS) {
     for (const id of ["I", "V", "X", "L", "C", "D", "M"]) assert.equal(r(`Entry is free when ${h} ${id} is ready`), false, `${h} ${id}`);
     for (const id of ["A", "B", "2"]) assert.equal(r(`Entry is free when ${h} ${id} is ready`), true, `${h} ${id}`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// REDTEAM13 design: who/which binds to the subject span right before it,
+// particles are listed per verb shape, an event-verb participle is no settled
+// state, proper-name-capable subjects keep their case, the reporter's own
+// auxiliary is no slot, and an approved source with an unreadable clause is
+// quarantined (supports no CLEAR, taints what it names).
+const many = (parts: Array<[string, Frame, Roles]>): Extraction =>
+  ex(...parts.map(([t, f, r], i) => cl(t.replace(/\.$/, ""), f, r, null, `s${i + 1}`)));
+const self = (t: string, x: Extraction, expect: "CLEAR" | "HOLD") => runCase(kase(t, expect, t, x, [src("s", t, x)])).verdict;
+
+test("inv13 static: particles and who/which subjects come only from their bound structure", () => {
+  const pc = body("parseConditionRange");
+  assert.match(pc, /s\.particles\?\.has\(/, "a particle is accepted without reading its VerbShape");
+  assert.doesNotMatch(pc, /s\.particle ===|particle\(j\) && j \+ 1 === ts\.length\)(?!\s*&&)/, "a shape-free particle path is back");
+  assert.match(pc, /if \(!subject\) return false;/, "who/which parses without a bound subject span");
+  assert.match(body("antecedent"), /subject\.start/, "antecedent does not read the bound subject span");
+  assert.doesNotMatch(body("antecedent"), /t\.end <= start\)/, "antecedent reads the last raw token before the marker again");
+});
+
+test("inv13 every particle is accepted exactly where a VerbShape lists it (who/which too)", async () => {
+  const t = await import("../src/tables.ts");
+  for (const [lemma, shapes] of Object.entries(t.CONDITION_VERB_SHAPES)) {
+    if (!shapes.some((sh) => sh.subj.has("person"))) continue;
+    const verb = Object.entries(t.CONDITION_VERB_FORMS).find(([, f]) => f.lemma === lemma && f.forms.has("base"))![0];
+    for (const p of [...t.CONDITION_PARTICLES, "away", "off"]) {
+      const listed = shapes.some((sh) => sh.subj.has("person") && sh.obj === null && !!sh.particles?.has(p));
+      const s = `Participants who ${verb} ${p} receive badges.`;
+      assert.equal(self(s, badges(s), listed ? "CLEAR" : "HOLD"), listed ? "CLEAR" : "HOLD", s);
+    }
+  }
+});
+
+test("inv13 who/which with a context span between it and the subject HOLDs; adjacent subject parses", () => {
+  const inc = (t: string, subject: string, verb: string, context?: string) =>
+    one(t, "F6", { subject, relationVerb: verb, object: "snacks", ...(context ? { context: [context] } : {}) });
+  for (const [s, subj, v, ctx] of [
+    ["The class, with participants, which are ready, includes snacks.", "The class", "includes", "with participants"],
+    ["The class, with participants, which is ready, includes snacks.", "The class", "includes", "with participants"],
+    ["The buses, near the organiser, which is ready, include snacks.", "The buses", "include", "near the organiser"],
+    ["The buses, near the organiser, which are ready, include snacks.", "The buses", "include", "near the organiser"],
+  ] as const) assert.equal(self(s, inc(s, subj, v, ctx), "HOLD"), "HOLD", s);
+  for (const [s, subj, v] of [
+    ["The class, which is ready, includes snacks.", "The class", "includes"],
+    ["The buses, which are ready, include snacks.", "The buses", "include"],
+  ] as const) assert.equal(self(s, inc(s, subj, v), "CLEAR"), "CLEAR", s);
+  // a relative clause after the object binds to no subject
+  const o = "The workshop includes lunch for students who register.";
+  assert.equal(self(o, one(o, "F6", { subject: "The workshop", relationVerb: "includes", object: "lunch", context: ["for students"] }), "HOLD"), "HOLD", o);
+});
+
+test("inv13 a state that is a condition verb's past form is not a settled state", async () => {
+  const t = await import("../src/tables.ts");
+  const { parseConditionRange, eventParticiple } = await import("../src/pipeline.ts");
+  const r = (x: string) => parseConditionRange(x, { start: x.indexOf("when"), end: x.length });
+  for (const w of t.CONDITION_STATES) {
+    const x = `Entry is free when the doors are ${w}`;
+    assert.equal(r(x), !eventParticiple(w), x);
+  }
+  assert.ok(eventParticiple("closed") && eventParticiple("opened") && !eventParticiple("open"));
+});
+
+test("inv13 proper-name-capable subjects keep their case; common role words fold", () => {
+  for (const w of ["May", "March", "Will", "Bill", "Turkey", "Kiro", "Nova"]) {
+    const d = `The organiser confirmed that ${w} includes snacks.`;
+    const s = `The organiser confirmed that ${w.toLowerCase()} includes snacks.`;
+    const x = (t: string, subj: string) => one(t, "F6", { subject: subj, relationVerb: "includes", object: "snacks" });
+    assert.equal(runCase(kase(d, "HOLD", d, x(d, w.toLowerCase()), [src("s", s, x(s, w.toLowerCase()))])).verdict, "HOLD", d);
+    assert.equal(runCase(kase(d, "HOLD", d, x(d, w), [src("s", s, x(s, w.toLowerCase()))])).verdict, "HOLD", `${d} exact surface`);
+  }
+  const d = "The organiser confirmed that the workshop includes snacks.";
+  const x = (t: string, subj: string) => one(t, "F6", { subject: subj, relationVerb: "includes", object: "snacks" });
+  assert.equal(runCase(kase(d, "CLEAR", d, x(d, "The workshop"), [src("s", "The workshop includes snacks.", x("The workshop includes snacks.", "The workshop"))])).verdict, "CLEAR");
+});
+
+test("inv13 tense and modality come from the asserted core, not the reporter's auxiliary", () => {
+  const hb = (t: string, v: string) => one(t, "F1", { subject: "Hall B", relationVerb: v, value: "120 seats" });
+  const base = "Hall B has 120 seats.";
+  for (const r of ["The venue had formally stated that Hall B has 120 seats.", "The organisers have stated that Hall B has 120 seats.", "The organisers did verify that Hall B has 120 seats."]) {
+    assert.equal(runCase(kase(r, "CLEAR", r, hb(r, "has"), [src("s", base, hb(base, "has"))])).verdict, "CLEAR", r);
+  }
+  for (const r of ["The venue stated that Hall B had 120 seats.", "The venue stated that Hall B will have 120 seats.", "The venue stated that Hall B may have 120 seats."]) {
+    const v = r.includes(" had ") ? "had" : "have";
+    assert.equal(runCase(kase(r, "HOLD", r, hb(r, v), [src("s", base, hb(base, "has"))])).verdict, "HOLD", r);
+  }
+});
+
+// Each unreadable second sentence makes the whole approved source unusable:
+// the readable sentence beside it supports nothing, and the source taints its
+// subject or (no resolvable subject) the event, so a clean second source
+// cannot back the claim either.
+const UNREADABLE: Array<[string, Frame, Roles]> = [
+  ["It holds 41 people", "F1", { subject: "It", relationVerb: "holds", value: "41 people" }],
+  ["They swap labs for talks", "F6", { subject: "They", relationVerb: "swap", object: "talks" }],
+  ["Hall A holds about 40 people", "F1", { subject: "Hall A", relationVerb: "holds", value: "about 40 people" }],
+  ["Hall A seems full", "F9", { subject: "Hall A", status: "full" }],
+  ["Hall A holds 41 people when doors are closed", "F1", { subject: "Hall A", relationVerb: "holds", value: "41 people" }],
+];
+test("inv13 an approved source with an unreadable clause supports no CLEAR", async () => {
+  const { typeExtraction } = await import("../src/pipeline.ts");
+  const { quarantined } = await import("../src/verify.ts");
+  const d = "Hall A holds 131 people.";
+  const fact: [string, Frame, Roles] = ["Hall A holds 131 people", "F1", { subject: "Hall A", relationVerb: "holds", value: "131 people" }];
+  const dx = one(d, ...fact.slice(1) as [Frame, Roles]);
+  // control: the readable sentence alone backs the claim
+  assert.equal(runCase(kase("ctl", "CLEAR", d, dx, [src("s", d, one(d, ...fact.slice(1) as [Frame, Roles]))])).verdict, "CLEAR");
+  for (const bad of UNREADABLE) {
+    const text = `${fact[0]}. ${bad[0]}.`;
+    const sx = many([fact, bad]);
+    const typed = typeExtraction(sx, E, POLICY);
+    assert.ok(typed.some((t) => t.kind === "hold"), `${bad[0]} was readable, pick another probe`);
+    assert.ok(quarantined(typed), bad[0]);
+    assert.equal(runCase(kase(text, "HOLD", d, dx, [src("q", text, sx)])).verdict, "HOLD", text);
+    // a clean second source cannot back it past the quarantined one
+    assert.equal(runCase(kase(`${text} +clean`, "HOLD", d, dx, [src("q", text, sx), src("c", d, one(d, ...fact.slice(1) as [Frame, Roles]))])).verdict, "HOLD", `${text} + clean source`);
   }
 });
