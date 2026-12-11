@@ -277,7 +277,7 @@ export function parseDate(surface: string, order: DateOrder = "DMY"): DateParse 
 
   // time zone (recognised labels only; offsets already rejected above)
   const tz = strike(TZ);
-  if (tz) d.tz = tz[1].toUpperCase();
+  if (tz) d.tz = tz[1].toUpperCase() === "GMT" ? "UTC" : tz[1].toUpperCase();
 
   // time: 12-hour "6 pm" / "6:30 pm", 24-hour "09:30:59" / "18:00"
   const ampm = strike(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/);
@@ -356,6 +356,9 @@ export function parseDate(surface: string, order: DateOrder = "DMY"): DateParse 
   let weekdayMismatch = false;
   if (statedWeekday !== undefined && d.year && d.month && d.day) {
     weekdayMismatch = weekdayOf(d.year, d.month, d.day) !== statedWeekday;
+    // REDTEAM21: once validated, the weekday is redundant identity. A wrong
+    // weekday still HOLDs through weekdayMismatch before date comparison.
+    if (!weekdayMismatch) delete d.weekday;
   }
 
   const has = d.year || d.month || d.day || d.hour !== undefined || d.weekday !== undefined;
@@ -383,8 +386,9 @@ function parseStrictDigits(tok: string): string | null {
 }
 
 // Any currency marker at all: the surface is then money-only (REDTEAM5 inv 4).
-// EUR/GBP/SGD and any other code or symbol are flagged here but unknown to
-// parseMoney, so the caller fails closed (REDTEAM2 A23-A27).
+// Supported EUR/GBP markers join the closed whole-surface money grammar below;
+// SGD and any other code or symbol are flagged here but remain unsupported, so
+// the caller fails closed.
 export function hasCurrencyMarker(surface: string): boolean {
   const low = surface.toLowerCase();
   return /[$₹€£¥]/.test(low) || /\b(inr|rs|rupees?|usd|cad|aud|eur|gbp|sgd|dollars?|euros?|pounds?)\b/.test(low);
@@ -399,15 +403,19 @@ const MONEY_PREFIX: Record<string, string> = {
   usd: "USD", "us$": "USD", $: "USD",
   cad: "CAD", "c$": "CAD", "ca$": "CAD",
   aud: "AUD", "a$": "AUD", "au$": "AUD",
+  eur: "EUR", "€": "EUR",
+  gbp: "GBP", "£": "GBP",
 };
 const MONEY_SUFFIX: Record<string, string> = {
   inr: "INR", rupee: "INR", rupees: "INR",
   usd: "USD", dollar: "USD", dollars: "USD", "us dollar": "USD", "us dollars": "USD",
   cad: "CAD", "canadian dollar": "CAD", "canadian dollars": "CAD",
   aud: "AUD", "australian dollar": "AUD", "australian dollars": "AUD",
+  eur: "EUR", euro: "EUR", euros: "EUR",
+  gbp: "GBP", pound: "GBP", pounds: "GBP",
 };
-const MONEY_PREFIX_RE = /^(inr|rs\.?|usd|cad|aud|us\$|ca\$|au\$|c\$|a\$|\$|₹)\s?([\d.,]+)$/;
-const MONEY_SUFFIX_RE = /^([\d.,]+)\s+(inr|rupees?|usd|cad|aud|(?:us |canadian |australian )?dollars?)$/;
+const MONEY_PREFIX_RE = /^(inr|rs\.?|usd|cad|aud|eur|gbp|us\$|ca\$|au\$|c\$|a\$|\$|₹|€|£)\s?([\d.,]+)$/;
+const MONEY_SUFFIX_RE = /^([\d.,]+)\s+(inr|rupees?|usd|cad|aud|eur|gbp|euros?|pounds?|(?:us |canadian |australian )?dollars?)$/;
 export function parseMoney(surface: string): MoneyParse {
   const low = surface.trim().toLowerCase();
   const none = { value: null, unit: null };

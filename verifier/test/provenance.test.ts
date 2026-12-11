@@ -97,7 +97,9 @@ test("MONEY anchored grammar: one currency, one strict amount, nothing else", ()
   assert.deepEqual(parseMoney("Rs 500"), { value: "500/1", unit: "INR" });
   assert.deepEqual(parseMoney("500 Canadian dollars"), { value: "500/1", unit: "CAD" });
   assert.deepEqual(parseMoney("A$25"), { value: "25/1", unit: "AUD" });
-  for (const bad of ["INR 5 00", "INR five 500", "USD 5 seats 00", "$5 00", "INR500", "EUR 500", "Rs -500", "INR 500 only"]) {
+  assert.deepEqual(parseMoney("EUR 500"), { value: "500/1", unit: "EUR" });
+  assert.deepEqual(parseMoney("500 GBP"), { value: "500/1", unit: "GBP" });
+  for (const bad of ["INR 5 00", "INR five 500", "USD 5 seats 00", "$5 00", "INR500", "Rs -500", "INR 500 only"]) {
     assert.equal(parseMoney(bad).value, null, bad);
   }
 });

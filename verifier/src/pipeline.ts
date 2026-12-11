@@ -793,6 +793,23 @@ function invertedAux(text: string, sc: SpanCheck, frame: string | undefined, exc
   return false;
 }
 
+// REDTEAM21 invariant 1: a STATUS predicate that is also a relation verb
+// becomes a fact only when its subject span precedes it ("Registration is
+// open"). Verb-before-subject order is command force ("Open registration.")
+// and HOLDs in drafts and sources. Status-first nominal modifiers that cannot
+// be verbs (for example "Free entry") retain the existing declarative grammar.
+function statusDeclarative(sc: SpanCheck, roles: CheckedRoles): boolean {
+  const status = sc.list.find((n) => n.role === "status")?.span;
+  if (!status) return true;
+  const subject = sc.list.find((n) => n.role === "subject")?.span;
+  if (!subject) return true; // completeness/support produces the existing HOLD
+  if (subject.end <= status.start) return true;
+  // A status-first nominal modifier such as "Free entry" is declarative only
+  // when its status is not also a relation verb. "Open registration" fails
+  // this positive grammar because OPEN is a verb shape in the relation table.
+  return !resolveRelation(roles.status ?? "");
+}
+
 // Frame order read from span offsets (spec 5.2 step 1). A model that swaps
 // subject/object dies here.
 function frameOrderOk(frame: string | undefined, text: string, sc: SpanCheck): boolean {
@@ -1440,6 +1457,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   const exclusions = forceExclusions(text, rf, condRange, policy, sc.list);
   if (exclusions.some((x) => x.force === "unparsed")) return { ...base, kind: "hold", reason: "unparsed range" };
   if (invertedAux(text, sc, c.frame, exclusions)) return { ...base, kind: "hold", reason: "question" };
+  if (!statusDeclarative(sc, roles)) return { ...base, kind: "hold", reason: "imperative" };
 
   // subject (an implied subject is THIS_EVENT and nothing else)
   let subjRes: SubjectRes = { canonical: "THIS_EVENT" };
