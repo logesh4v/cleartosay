@@ -11,11 +11,15 @@ import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";
 import type { Extraction, Roles } from "../src/extractor.ts";
 import type { Frame } from "../src/types.ts";
+import type { Policy } from "../src/pipeline.ts";
 import { EXCLUSION_KINDS } from "../src/pipeline.ts";
 import type { ExclusionKind } from "../src/pipeline.ts";
 
 const E = "E_INV9";
-const POLICY = defaultPolicy({ aliases: { entry: ["entry"], registration: ["registration"], participants: ["participants"], "hall a": ["hall a"] } });
+const POLICY: Policy = { ...defaultPolicy({ aliases: { entry: ["entry"], registration: ["registration"], participants: ["participants"], "hall a": ["hall a"] } }),
+  // REDTEAM17 ruling: an undeclared configured alias is a proper name (exact
+  // case); these common nouns are declared, so the probes test grammar, not case.
+  caseInsensitive: ["entry", "registration", "participants"] };
 const one = (text: string, frame: Frame, roles: Roles): Extraction => ex(cl(text.replace(/\.$/, ""), frame, roles));
 const src = (id: string, text: string, x: Extraction): SrcSpec => ({ sourceId: id, eventId: E, approvedAt: "2027-06-01T00:00:00Z", text, ex: x });
 const kase = (id: string, expect: "CLEAR" | "HOLD", draftText: string, draftEx: Extraction, sources: SrcSpec[]): Case =>

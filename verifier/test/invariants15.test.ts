@@ -80,47 +80,58 @@ test("inv15 recipient case is identity both ways", () => {
   assert.equal(verdict(rec, "Github", "GitHub"), "HOLD");
   assert.equal(verdict(rec, "Data", "data"), "HOLD");
   assert.equal(verdict(rec, "data", "Data"), "HOLD");
-  const id = (r: string) => entityIdentity(r, false, POLICY).key;
+  const id = (r: string) => entityIdentity(r, POLICY).key;
   assert.notEqual(id("GitHub"), id("Github"));
   assert.notEqual(id("NASA"), id("nasa"));
 });
 
-test("inv15 sentence-initial closed common words still fold, both ways", () => {
+// REDTEAM17 supersedes the REDTEAM15/16 clause-initial fold: identity takes
+// no position. A configured alias without a common-noun declaration is a
+// proper name (exact case) everywhere; a declared one is case-free everywhere.
+const DECLARED = { ...POLICY, caseInsensitive: ["entry", "registration"] };
+test("inv15 configured alias case: exact when undeclared, free when declared, in every position", () => {
   const free = (t: string, s: string) => one(t, "F9", { subject: s, status: "free" });
   const open = (t: string, s: string) => one(t, "F9", { subject: s, status: "open" });
-  // REDTEAM16 (RT16-A01/A05) supersedes: "Entry is free." vs "entry is free."
-  // (both sentence-initial) now HOLDs both ways; a lower-case sentence start
-  // is not normal writing and keeps its own identity.
-  assert.equal(runCase(kase("Entry is free.", free("Entry is free.", "Entry"), [src("s", "entry is free.", free("entry is free.", "entry"))])).verdict, "HOLD");
-  assert.equal(runCase(kase("entry is free.", free("entry is free.", "entry"), [src("s", "Entry is free.", free("Entry is free.", "Entry"))])).verdict, "HOLD");
-  // after an accepted report prefix the embedded clause start folds too
+  const run = (c: Case, policy = POLICY) => runCase({ ...c, policy }).verdict;
+  const a = kase("Entry is free.", free("Entry is free.", "Entry"), [src("s", "entry is free.", free("entry is free.", "entry"))]);
+  const b = kase("entry is free.", free("entry is free.", "entry"), [src("s", "Entry is free.", free("Entry is free.", "Entry"))]);
+  assert.equal(run(a), "HOLD");
+  assert.equal(run(b), "HOLD");
+  assert.equal(run(a, DECLARED), "CLEAR");
+  assert.equal(run(b, DECLARED), "CLEAR");
   const r = "The organiser announced that registration is open.";
-  assert.equal(runCase(kase(r, open(r, "registration"), [src("s", "Registration is open.", open("Registration is open.", "Registration"))])).verdict, "CLEAR");
-  // a clause-initial determiner folds; the noun after it keeps its case
+  const c = kase(r, open(r, "registration"), [src("s", "Registration is open.", open("Registration is open.", "Registration"))]);
+  assert.equal(run(c), "HOLD"); // undeclared: Registration is a proper name
+  assert.equal(run(c, DECLARED), "CLEAR");
+  // a determiner is grammar in any position; the noun after it keeps its case
   assert.equal(verdict(subj, "The workshop", "the workshop"), "CLEAR");
   assert.equal(verdict(subj, "the workshop", "The workshop"), "CLEAR");
   assert.equal(verdict(subj, "The Workshop", "The workshop"), "HOLD");
 });
 
-test("inv15 the fold is clause-initial only and only the first capital", () => {
-  const id = (s: string, init: boolean) => entityIdentity(s, init, POLICY).key;
-  assert.notEqual(id("Entry", true), id("entry", true)); // REDTEAM16: lower-case sentence start is marked
-  assert.equal(id("Entry", true), id("entry", false)); // the orthographic capital folds to the mid-clause form
-  assert.notEqual(id("Entry", false), id("entry", false)); // mid-sentence capital is identity
-  assert.notEqual(id("ENTRY", true), id("entry", true)); // all caps is not a sentence-initial capital
-  assert.notEqual(id("Class", true), id("class", true)); // not a fold word
-  assert.notEqual(id("GitHub", false), id("Github", false)); // REDTEAM16: no folded scope exists
+test("inv15 identity has no position input; only declared aliases and unconfigured fold words fold", () => {
+  const id = (s: string, p = POLICY) => entityIdentity(s, p).key;
+  assert.equal(entityIdentity.length, 2);
+  assert.notEqual(id("Entry"), id("entry")); // configured, undeclared
+  assert.equal(id("Entry", DECLARED), id("entry", DECLARED));
+  assert.equal(id("ENTRY", DECLARED), id("entry", DECLARED));
+  assert.equal(id("Guests"), id("guests")); // unconfigured closed common word
+  assert.notEqual(id("Class"), id("class")); // configured, undeclared
+  assert.notEqual(id("Hall 2B"), id("Hall 2b"));
+  assert.notEqual(id("GitHub"), id("Github"));
 });
 
-// REDTEAM16: still HOLDs, now because the correction follows a "Heading:" and
-// its lower-case first word is orthographic (same identity), not via a folded scope.
-test("inv15 a lower-case correction still retires an exact-case fact (scope is folded)", () => {
+// REDTEAM17: retirement follows the one resolved identity. Undeclared, the
+// lower-case correction names a different (proper) entity and leaves the
+// exact fact standing; declared, it is the same entity and retires it.
+test("inv15 a lower-case correction retires an exact-case fact only when the alias is declared common", () => {
   const free = (t: string, s: string, context?: string[]) => one(t, "F9", { subject: s, status: "free", ...(context ? { context } : {}) });
   const c = kase("Entry is free.", free("Entry is free.", "Entry"), [
     src("old", "Entry is free.", free("Entry is free.", "Entry"), "2027-03-01T10:00:00Z"),
     src("new", "Updated: entry is free only for members.", ex(cl("entry is free only for members", "F9", { subject: "entry", status: "free", context: ["for members"] }, ":", "s1")), "2027-03-02T10:00:00Z"),
   ]);
-  assert.equal(runCase(c).verdict, "HOLD");
+  assert.equal(runCase(c).verdict, "CLEAR");
+  assert.equal(runCase({ ...c, policy: DECLARED }).verdict, "HOLD");
 });
 
 // ---------------------------------------------------------------------------
@@ -160,14 +171,14 @@ test("inv15 scan: every entity slot assignment in typeClause comes from entityId
   // each source of an entity key is an entityIdentity call
   assert.match(tc, /objId = objNoun \? entityIdentity\(objNoun\.noun,/);
   assert.match(tc, /recId = !sc\.reflexive && recNoun \? entityIdentity\(recNoun\.noun,/);
-  assert.match(tc, /items = roles\.topics\.map\(\(t, i\) => entityIdentity\(t,/);
+  assert.match(tc, /items = roles\.topics\.map\(\(t\) => entityIdentity\(t,/);
   assert.match(body(PIPE, "function resolveSubject("), /entityIdentity\(raw,/);
   // no role surface is lower-cased into a slot inside typeClause
   assert.ok(!/roles\.(subject|object|recipient|topics)[^;\n]*toLowerCase/.test(tc), "role surface lower-cased in typeClause");
 });
 
 test("inv15 scan: entityIdentity folds only via CASE_FOLD_WORDS, never NOUN_NUMBER", () => {
-  const fn = body(PIPE, "export function entityIdentity(");
+  const fn = body(PIPE, "export function entityIdentity(") + body(PIPE, "function aliasIdentity(");
   assert.ok(!/NOUN_NUMBER|CONDITION_NOUNS/.test(fn), "entityIdentity must not use a grammar table");
   assert.match(fn, /CASE_FOLD_WORDS\.has\(/);
   for (const w of ["class", "news", "status", "campus", "series", "police", "data", "media", "team", "panel", "jury", "staff", "guest", "member"]) {

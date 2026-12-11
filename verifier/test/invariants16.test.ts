@@ -18,7 +18,7 @@ import { entityIdentity } from "../src/pipeline.ts";
 const E = "E_INV16";
 const POLICY = defaultPolicy({ aliases: {
   registration: ["registration"], github: ["github"], "the kiro": ["kiro-reporter"],
-  "the zed": ["zed-reporter"], zed: ["zed one", "zed two"],
+  "the zed": ["zed-reporter"], zed: ["zed one", "zed two"], "the zork": ["zork one", "zork two"],
   "workshop gamma": ["workshop gamma"], "kiro users": ["kiro users"],
 } });
 const DECLARED: Policy = { ...POLICY, caseInsensitive: ["github"] };
@@ -37,29 +37,28 @@ const pair = (mk: (s: string) => readonly [string, Extraction], d: string, s: st
 const open = (s: string) => { const t = `${s} is open.`; return [t, one(t, "F9", { subject: s, status: "open" })] as const; };
 const tea = (s: string) => { const t = `${s} includes tea.`; return [t, one(t, "F6", { subject: s, relationVerb: "includes", object: "tea" })] as const; };
 
-test("inv16 configured common word: orthographic fold only, lower-case sentence start is its own identity", () => {
+// REDTEAM17 supersedes the round-16 position fold: an undeclared configured
+// alias is exact case at a sentence start and after a report prefix alike.
+test("inv16 configured undeclared word: exact case in every position, both ways", () => {
   assert.equal(pair(open, "Registration", "Registration"), "CLEAR");
-  assert.equal(pair(open, "Registration", "registration"), "HOLD"); // both sentence-initial
+  assert.equal(pair(open, "Registration", "registration"), "HOLD");
   assert.equal(pair(open, "registration", "Registration"), "HOLD");
   const r = "The organiser announced that registration is open.";
   const rx = one(r, "F9", { subject: "registration", status: "open" });
   const [st, sx] = open("Registration");
-  assert.equal(run(r, rx, [src("s", st, sx)]), "CLEAR"); // capital at sentence start == lower-case after "that"
-  assert.equal(run(st, sx, [src("s", r, rx)]), "CLEAR");
+  assert.equal(run(r, rx, [src("s", st, sx)]), "HOLD");
+  assert.equal(run(st, sx, [src("s", r, rx)]), "HOLD");
   const R = "The organiser announced that Registration is open.";
   const Rx = one(R, "F9", { subject: "Registration", status: "open" });
-  assert.equal(run(R, Rx, [src("s", r, rx)]), "HOLD"); // capital after "that" is exact case
-  assert.equal(run(r, rx, [src("s", R, Rx)]), "HOLD");
+  assert.equal(run(R, Rx, [src("s", st, sx)]), "CLEAR"); // same exact surface, different position
+  assert.equal(run(st, sx, [src("s", R, Rx)]), "CLEAR");
 });
 
-test("inv16 entityIdentity positions: sentence, continuation, embedded", () => {
-  const id = (s: string, p: Parameters<typeof entityIdentity>[1]) => entityIdentity(s, p, POLICY).key;
-  assert.equal(id("Registration", true), id("registration", false));
-  assert.notEqual(id("registration", true), id("registration", false));
-  assert.equal(id("registration", "continuation"), id("registration", false));
-  assert.equal(id("Registration", "continuation"), id("registration", false));
-  assert.notEqual(id("Registration", "embedded"), id("registration", false));
-  assert.notEqual(id("GitHub", true), id("Github", true));
+test("inv16 entityIdentity takes no position", () => {
+  const id = (s: string) => entityIdentity(s, POLICY).key;
+  assert.equal(entityIdentity.length, 2);
+  assert.notEqual(id("Registration"), id("registration"));
+  assert.notEqual(id("GitHub"), id("Github"));
 });
 
 test("inv16 declared case-insensitive alias is the only case equivalence, both ways", () => {
@@ -68,7 +67,7 @@ test("inv16 declared case-insensitive alias is the only case equivalence, both w
   assert.equal(pair(tea, "GitHub", "Github", DECLARED), "CLEAR");
   assert.equal(pair(tea, "Github", "GitHub", DECLARED), "CLEAR");
   assert.equal(pair(tea, "GitHub", "Gitlab", DECLARED), "HOLD"); // a declaration never widens past its alias
-  assert.equal(entityIdentity("GITHUB", false, DECLARED).key, entityIdentity("github", false, DECLARED).key);
+  assert.equal(entityIdentity("GITHUB", DECLARED).key, entityIdentity("github", DECLARED).key);
 });
 
 test("inv16 lifecycle scope is exact identity: retirement follows the declaration, both ways", () => {
@@ -104,7 +103,10 @@ test("inv16 reporter identity is exact case both ways; ambiguous reporter HOLDs"
   assert.equal(pair(rep, "Kiro", "Kiro"), "CLEAR");
   assert.equal(pair(rep, "Kiro", "kiro"), "HOLD");
   assert.equal(pair(rep, "kiro", "Kiro"), "HOLD");
-  assert.equal(pair(rep, "zed", "zed"), "HOLD"); // "zed" names two entities
+  // REDTEAM17: the reporter is the determiner-led alias the prefix grammar
+  // selected ("the zed"), never the bare alias found by a second lookup
+  assert.equal(pair(rep, "zed", "zed"), "CLEAR");
+  assert.equal(pair(rep, "zork", "zork"), "HOLD"); // "the zork" names two entities
 });
 
 test("inv16 generic event is an exact closed shape, both directions", () => {
@@ -159,13 +161,13 @@ test("inv16 scan: lifecycle scope (candidate, conflict, cancellation, retirement
 
 test("inv16 scan: attribution and context never lower-case identity", () => {
   const ra = body(PIPE, "export function reportAttribution(");
-  assert.match(ra, /entityIdentity\(/);
+  assert.match(ra, /parse\.reporter/);
   assert.ok(!/prefix[^;\n]*toLowerCase|slice\(0, thatIdx\)[^;\n]*toLowerCase/.test(ra), "reportAttribution lower-cases the prefix");
   const tc = body(PIPE, "export function typeClause(");
   const ctx = tc.slice(tc.indexOf("const context = "), tc.indexOf(".sort();", tc.indexOf("const context = ")));
   assert.ok(ctx.length > 0 && !/toLowerCase/.test(ctx), "context is lower-cased");
   assert.match(ctx, /roles\.context \?\? \[\]\)\.map\(contextItem\)/);
   assert.ok(!/GENERIC_EVENT_NOUNS\.some/.test(PIPE), "generic event must be an exact shape, not containment");
-  assert.match(tc, /reason: "url userinfo"/);
+  assert.match(body(PIPE, "function linkReason("), /return "url userinfo"/);
   assert.match(PARSE, /if \(weekdayCount > 1\) return \{ \.\.\.none, invalid: true \};/);
 });
