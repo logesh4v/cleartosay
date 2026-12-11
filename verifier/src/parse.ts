@@ -431,6 +431,37 @@ export function parseMoney(surface: string): MoneyParse {
   return { value: amount, unit };
 }
 
+// REDTEAM22 R27/R28: strict whole-surface two-bound money range. Exactly
+// CUR LOW-[CUR]HIGH ("EUR 20-30", "£20-£30") or LOW-HIGH CUR ("20-30 euros").
+// A repeated marker must be the same written marker as the first; both bounds
+// are strict digit tokens and HIGH must exceed LOW. Mixed currency, a
+// descending or equal range, any extra marker or word, malformed decimals and
+// split digits do not match and the caller fails closed.
+const MONEY_RANGE_PREFIX_RE = /^(inr|rs\.?|usd|cad|aud|eur|gbp|us\$|ca\$|au\$|c\$|a\$|\$|₹|€|£)(\s?)([\d.,]+)\s?[-\u2013]\s?((?:inr|rs\.?|usd|cad|aud|eur|gbp|us\$|ca\$|au\$|c\$|a\$|\$|₹|€|£)\s?)?([\d.,]+)$/;
+const MONEY_RANGE_SUFFIX_RE = /^([\d.,]+)\s?[-\u2013]\s?([\d.,]+)\s+(inr|rupees|usd|cad|aud|eur|gbp|euros|pounds|(?:us |canadian |australian )?dollars)$/;
+export function parseMoneyRange(surface: string): { low: string; high: string; unit: string } | null {
+  const low = surface.trim().toLowerCase();
+  let unit: string | undefined, a: string | undefined, b: string | undefined;
+  const p = MONEY_RANGE_PREFIX_RE.exec(low);
+  if (p) {
+    // a word currency is written apart from its amount ("EUR 20"), a symbol may touch it
+    if (/^[a-z]+$/.test(p[1]) && p[2] !== " ") return null;
+    if (p[4] !== undefined && p[4].trim() !== p[1]) return null; // "£20-€30", "EUR 20-£30"
+    if (p[4] !== undefined && /^[a-z]+$/.test(p[1]) && !/\s$/.test(p[4])) return null;
+    unit = MONEY_PREFIX[p[1]];
+    a = p[3]; b = p[5];
+  } else {
+    const s = MONEY_RANGE_SUFFIX_RE.exec(low);
+    if (!s) return null;
+    unit = MONEY_SUFFIX[s[3]];
+    a = s[1]; b = s[2];
+  }
+  if (!unit) return null;
+  const lo = parseStrictDigits(a), hi = parseStrictDigits(b);
+  if (lo === null || hi === null || ratCmp(hi, lo) <= 0) return null;
+  return { low: lo, high: hi, unit };
+}
+
 // URL normalization: scheme+host compared case-insensitively, the rest exactly.
 // The fragment is kept, so "/watch#room-a" and "/watch#room-b" stay distinct
 // (REDTEAM3 A46); dropping it let two different anchors compare equal.

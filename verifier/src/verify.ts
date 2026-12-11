@@ -142,6 +142,8 @@ function diffSlots(d: Slots, f: Slots): string[] {
     if ((d.unit ?? null) !== (f.unit ?? null)) diffs.push("unit");
     if ((d.number ?? null) !== (f.number ?? null)) diffs.push("number");
   }
+  // REDTEAM22: a range's high bound is part of its number
+  if ((d.numberHigh ?? null) !== (f.numberHigh ?? null)) diffs.push("number");
   if ((d.comparator ?? "EQ") !== (f.comparator ?? "EQ")) diffs.push("comparator");
   if (quantKey(d) !== quantKey(f)) diffs.push("quantifier");
   if ((d.object ?? null) !== (f.object ?? null)) diffs.push("object");

@@ -16,7 +16,7 @@ import {
   CASE_FOLD_WORDS,
 } from "./tables.ts";
 import type { NounClass } from "./tables.ts";
-import { parseNumber, parseDate, parseMoney, hasCurrencyMarker, normalizeUrl, isNumberWord } from "./parse.ts";
+import { parseNumber, parseDate, parseMoney, parseMoneyRange, hasCurrencyMarker, normalizeUrl, isNumberWord } from "./parse.ts";
 import type { DateOrder } from "./parse.ts";
 
 export interface Policy {
@@ -836,6 +836,86 @@ function frameOrderOk(frame: string | undefined, text: string, sc: SpanCheck): b
 }
 
 // ---------------------------------------------------------------------------
+// REDTEAM22 invariant 1: implied-subject fragment grammar. A clause with no
+// subject span gets THIS_EVENT only when the WHOLE clause matches one closed,
+// frame-specific fragment shape: a bare date ("Saturday 13 March 2027", "on
+// Saturday"), a bare place ("Hall B", "in Hall B"), a topic list ("Kiro and
+// Bedrock"), a link statement ("The guide link is https://..."), or an F12
+// fragment, each optionally opened by the spec invitation "Join us" (TN4/T12).
+// A relation-verb span may only be the frame's own preposition (on/at/in);
+// any other verb form with no explicit subject before it ("Start at 9 AM",
+// "Cover Kiro", "Move to Hall B") is a command and HOLDs, in drafts and in
+// sources alike. Positive grammar: an unlisted shape HOLDs, whatever its verb.
+// ---------------------------------------------------------------------------
+const IMPLIED_PREPOSITIONS: Record<string, ReadonlySet<string>> = {
+  F4: new Set(["on", "at"]), F5: new Set(["in", "at"]), F12: new Set(["on", "at", "in"]),
+};
+const LINK_HEADS = "link|links|slides|slide|recording|recordings";
+const LINK_MATERIALS = "slides|slide|recording|recordings|signup|signups|handbook|handbooks|guide|guides|form|forms|agenda|agendas|livestream|registration";
+const IMPLIED_FRAGMENT: Record<string, RegExp> = {
+  F4: /^(?:@evt |@inv )?(?:(?:on|at|@on|@at) )?<date>(?: <context>)?$/,
+  F5: /^(?:@evt |@inv )?(?:(?:in|at|@in|@at) )?<object>(?: for the (?:meetup|event|workshop|session))?$/,
+  F10: /^(?:@evt )?<topics>(?: (?:and )?<topics>)*(?: (?:and|or) <topics>)?$/,
+  F11: new RegExp(`^(?:the|a) (?:(?:${LINK_MATERIALS}) )?(?:${LINK_HEADS}) (?:is|are) (?:(?:on|in) )?(?:the )?<link>$`),
+  F12: /^(?:@inv )?(?:(?:@on|@at|@in) )?(?:<date>|<status>|<value>(?: of seats)?)$/,
+};
+const INVITATION = ["join", "us"];
+const EVENT_NP_DET = new Set(["the", "this", "our"]);
+const EVENT_NP_MOD = new Set(["college", "community", "club"]);
+const EVENT_NP_HEAD = new Set(["event", "meetup", "workshop", "session", "conference", "meeting"]);
+export function impliedFragment(text: string, sc: SpanCheck, frame: string | undefined):
+  { ok: boolean; reason?: string; invitation: Array<[number, number]> } {
+  const hold = (reason: string) => ({ ok: false, reason, invitation: [] as Array<[number, number]> });
+  const grammar = IMPLIED_FRAGMENT[frame ?? ""];
+  if (!sc.implied || !grammar) return hold("missing subject");
+  const preps = IMPLIED_PREPOSITIONS[frame ?? ""] ?? new Set<string>();
+  const roles = [...sc.list].sort((a, b) => a.span.start - b.span.start);
+  const items: Array<{ sym: string; start: number; end: number }> = [];
+  const words = (from: number, to: number) => {
+    for (const m of text.slice(from, to).matchAll(/[^\s,.!:;]+/g)) {
+      items.push({ sym: m[0].toLowerCase(), start: from + m.index!, end: from + m.index! + m[0].length });
+    }
+  };
+  let at = 0;
+  for (const n of roles) {
+    words(at, n.span.start);
+    if (n.role === "relationVerb") {
+      const v = text.slice(n.span.start, n.span.end).toLowerCase();
+      // a frame preposition is part of the fragment; any other relation-verb
+      // span is a verb form ("!"), legal only after an explicit subject
+      items.push({ sym: preps.has(v) ? `@${v}` : `!${v}`, start: n.span.start, end: n.span.end });
+    } else items.push({ sym: `<${n.role}>`, start: n.span.start, end: n.span.end });
+    at = n.span.end;
+  }
+  words(at, text.length);
+  // An explicit generic event noun phrase written before the verb ("The
+  // college workshop starts at 11 AM") is a subject, so the clause is
+  // declarative: closed determiner, closed modifiers, closed event head.
+  // Its modifier words stay uncovered and are compared as residue.
+  let k = 0;
+  if (items.length > 0 && EVENT_NP_DET.has(items[0].sym)) {
+    k = 1;
+    while (k < items.length && EVENT_NP_MOD.has(items[k].sym)) k++;
+    if (k < items.length && EVENT_NP_HEAD.has(items[k].sym)) k++;
+    else k = 0;
+  }
+  if (k > 0 && items[k]?.sym.startsWith("!")) {
+    items.splice(0, k + 1, { sym: "@evt", start: items[0].start, end: items[k].end });
+  } else if (items.some((i) => i.sym.startsWith("!"))) {
+    // a verb form with no subject before it is command force
+    return hold("imperative");
+  }
+  // the closed invitation opener, only as the first two tokens
+  const invitation: Array<[number, number]> = [];
+  if (items.length > 2 && items[0].sym === INVITATION[0] && items[1].sym === INVITATION[1]) {
+    invitation.push([items[0].start, items[1].end]);
+    items.splice(0, 2, { sym: "@inv", start: items[0].start, end: items[1].end });
+  }
+  if (!grammar.test(items.map((i) => i.sym).join(" "))) return hold("implied subject shape");
+  return { ok: true, invitation };
+}
+
+// ---------------------------------------------------------------------------
 // REDTEAM4 invariant 3: typed quantifiers. The determiner of every noun role
 // (inside the span, or the token right before it) becomes a compared slot.
 // each/every/all/some/most/no/any/both are never dropped; on objects and
@@ -1280,7 +1360,6 @@ function leftoverCheck(
   roleSpans: Array<[number, number]>,
   consumedCuePhrases: string[],
   policy: Policy,
-  invitationEnd = -1,
 ): { ok: boolean; reason?: string; unknown?: boolean; residue?: string[] } {
   const toks = tokensOf(text);
   const ranges: Array<[number, number]> = [...covered];
@@ -1350,13 +1429,10 @@ function leftoverCheck(
     // fact clause. "Join us, entry is free" carries imperative force in the
     // same clause, so an uncovered framing word is residue and HOLDs
     // (RT8-C09-C11). A clause made only of framing words still takes the
-    // framing path (isFraming) before any fact typing. The one exception is
-    // the invitation frame of an implied-subject clause: "Join us at Hall B"
-    // (spec named TN4/T12) has no subject of its own, the invitation IS the
-    // THIS_EVENT schema, so framing words before its first role are allowed.
-    // A clause with its own subject never gets this, so "Join us, entry is
-    // free" HOLDs.
-    if (FRAMING_WORDS.has(t) && tk.end <= invitationEnd) continue;
+    // framing path (isFraming) before any fact typing. REDTEAM22: the
+    // invitation opener of an implied-subject clause ("Join us at Hall B",
+    // spec TN4/T12) reaches here already covered, and only when
+    // impliedFragment parsed it; there is no positional exemption.
     leftovers.push(t); // a numeral or relation word no span covered is NOT discarded
   }
   flush();
@@ -1528,7 +1604,12 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
       num = money.value;
       unit = money.unit;
     } else if (hasCurrencyMarker(roles.value)) {
-      return { ...base, subjectKey, kind: "hold", reason: "unparsed value" };
+      // REDTEAM22: the only other money shape is the strict two-bound range
+      const mr = parseMoneyRange(roles.value);
+      if (!mr) return { ...base, subjectKey, kind: "hold", reason: "unparsed value" };
+      num = mr.low;
+      numHigh = mr.high;
+      unit = mr.unit;
     } else {
       // Quantity/duration: NUMBER [UNIT], anchored. The number is every token
       // before the unit and must parse whole; at most ONE unit token, and it
@@ -1565,9 +1646,20 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     date = dp.date;
   }
 
+  // REDTEAM22 invariant 1: the ONLY way a clause keeps the implied THIS_EVENT
+  // subject is a whole-clause match of its frame's closed fragment grammar
+  // (impliedFragment). It runs after the value and date grammars only so
+  // their own named HOLD reasons stay first; no fact is formed before it.
+  const frag = sc.implied ? impliedFragment(text, sc, c.frame) : null;
+  if (frag && !frag.ok) return { ...base, kind: "hold", reason: frag.reason };
+
   // comparator (re-derived from text)
   let comparator: Comparator = rdef?.defaultComparator ?? "EQ";
   const cmp = findComparator(text, !!date);
+  // REDTEAM22: a money range is its own comparator; a second comparator cue
+  // on it ("at least EUR 20-30") has no single reading and HOLDs.
+  if (numHigh !== null && cmp) return { ...base, subjectKey, kind: "hold", reason: "unparsed value" };
+  if (numHigh !== null) comparator = "RANGE";
   if (cmp) { comparator = cmp.cmp; consumedCues.push(cmp.phrase); }
 
   // negation
@@ -1638,8 +1730,10 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   }
 
   // leftover + unknown-word check
-  const lo = leftoverCheck(text, roles, covered, sc.list.map((n) => [n.span.start, n.span.end] as [number, number]), consumedCues, policy,
-    sc.implied ? Math.min(...sc.list.map((n) => n.span.start), text.length) : -1);
+  // REDTEAM22: no blanket implied-subject prefix exemption. Only the tokens the
+  // fragment grammar itself parsed as its invitation opener are covered.
+  if (frag) covered.push(...frag.invitation);
+  const lo = leftoverCheck(text, roles, covered, sc.list.map((n) => [n.span.start, n.span.end] as [number, number]), consumedCues, policy);
   if (!lo.ok) return { ...base, subjectKey, kind: "hold", reason: lo.reason };
 
   // Role-span integrity: a surviving fact clause must have every content role

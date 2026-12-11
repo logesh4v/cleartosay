@@ -35,13 +35,14 @@ const CONSUME_SITES: Record<string, string> = {
   "for (const p of authRes.phrases) consumedCues.push(p);": "closed AUTHORITY_CUES, typed into the authority slot",
   "if (nr.detRange) covered.push(nr.detRange);": "closed DETERMINER table, typed into quant",
   "covered.push(...lm.ranges);": "closed MATERIAL_NOUNS, typed into link identity",
+  // REDTEAM22: replaces the positional invitationEnd skip below
+  "if (frag) covered.push(...frag.invitation);": "closed invitation opener, only after impliedFragment parsed the whole clause",
 };
 const LEFTOVER_SKIPS = [
   "if (ranges.some(([s, e]) => tk.start >= s && tk.end <= e)) { flush(); continue; }",
   "if (QUANT_WORDS.has(t)) { leftovers.push(t); continue; }",
   "if (EVENT_VOCAB.has(t)) { runHasVocab = true; continue; }",
   "if (FUNCTION_WORDS.has(t)) continue;",
-  "if (FRAMING_WORDS.has(t) && tk.end <= invitationEnd) continue;",
 ];
 
 test("inv10 source walk: every consume/skip site is listed and allowlist-gated", () => {
