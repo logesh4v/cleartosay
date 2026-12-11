@@ -818,7 +818,12 @@ function statusDeclarative(sc: SpanCheck, roles: CheckedRoles): boolean {
 // whose third-person form (+s/+es) is also listed ("hold" -> "holds"). A
 // finite verb ("Hall A holds"), words in the gap (a condition, an apposition)
 // or no gap punctuation keep the existing declarative grammar.
-const VOCATIVE_GAP = /^\s*[,:;\-\u2013\u2014]\s*$/;
+// REDTEAM24: sentence-ending punctuation ("!", ".", "...", U+2026) is also an
+// address gap; INTERNAL_TERMINATOR HOLDs those clauses first, this keeps the
+// command reading if that gate ever moves.
+const VOCATIVE_GAP = /^\s*(?:[,:;\-\u2013\u2014]|[.!\u2026]+)\s*$/;
+// A terminator followed by whitespace and more text inside one clause.
+const INTERNAL_TERMINATOR = /[.!\u2026]+\s+\S/;
 const RELATION_FORMS: ReadonlySet<string> = new Set(RELATIONS.flatMap((r) => [...r.synonyms, ...(r.converseSynonyms ?? [])]));
 function baseFormVerb(verb: string): boolean {
   const v = verb.trim().toLowerCase();
@@ -1542,6 +1547,11 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     const ls = sc.list.find((n) => n.role === "link")?.span;
     const outside = ls ? text.slice(0, ls.start) + text.slice(ls.end) : text;
     if (QUESTION_CH.test(outside)) return { ...base, kind: "hold", reason: "question" };
+    // REDTEAM24 invariant 1: a typed clause never crosses an internal sentence
+    // terminator ("Hall A! Hold 80 seats", "Asha... replace Meena"). The
+    // extractor supplies no validated sentence boundary inside a clause, so
+    // the clause HOLDs (a source with it is quarantined and backs nothing).
+    if (INTERNAL_TERMINATOR.test(outside)) return { ...base, kind: "hold", reason: "sentence terminator in clause" };
     // REDTEAM8 invariant 1: an approved hashtag is edge-gap decoration only.
     // Any hash sign inside a clause (bound role or uncovered text), outside a
     // LINK span that the link grammar validates as a URL, HOLDs (RT8-A22-A24).

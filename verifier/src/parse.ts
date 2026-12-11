@@ -292,6 +292,13 @@ export function parseDate(surface: string, order: DateOrder = "DMY"): DateParse 
     else {
       const hm = strike(/\b(\d{1,2}):(\d{2})\b/);
       if (hm) { d.hour = Number(hm[1]); d.minute = Number(hm[2]); }
+      // REDTEAM24: exact "noon" is 12:00 and exact "midnight" is 00:00. Only
+      // when no clock time was read, so "12 PM noon" or "noon 13:00" leave a
+      // token and fail closed; "afternoon"/"midnight-ish" never match a word.
+      else {
+        const nm = strike(/(?<![\w-])(noon|midnight)(?![\w-])/);
+        if (nm) { d.hour = nm[1] === "noon" ? 12 : 0; d.minute = 0; }
+      }
     }
   }
 

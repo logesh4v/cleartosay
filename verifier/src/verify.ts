@@ -158,6 +158,20 @@ function diffSlots(d: Slots, f: Slots): string[] {
   return diffs;
 }
 
+// REDTEAM24 invariant 5: two assignments of the same object to different
+// recipients coexist only when the object is provably not one thing: an
+// indefinite ("a badge"), "some", or a bare common noun ("badges"). A definite
+// ("the badge"), a strong quantifier ("all badges", "every badge") or a proper
+// noun object names one thing (or all of them), so a different recipient is a
+// conflict and the claim HOLDs.
+const COEXISTING_DET = new Set(["INDEF", "SOME", "NONE"]);
+function objectDet(s: Slots): string {
+  return (s.quant ?? []).find((q) => q.startsWith("object:"))?.slice("object:".length) ?? "NONE";
+}
+function recipientsCoexist(s: Slots): boolean {
+  return COEXISTING_DET.has(objectDet(s)) && !(s.object ?? "").includes("|proper:");
+}
+
 function slotsConflict(d: Slots, f: Slots): boolean {
   if (!subjectMatch(d, f) || d.relation !== f.relation) return false;
   if (!setEq(d.context, f.context)) return false; // different context handled by containment
@@ -167,6 +181,8 @@ function slotsConflict(d: Slots, f: Slots): boolean {
   if (sameUnit) {
     if (datesDiffer(d.date, f.date)) return true;
     if ((d.object ?? null) !== (f.object ?? null)) return true;
+    if (d.object != null && (d.recipient ?? null) !== (f.recipient ?? null)
+      && !(recipientsCoexist(d) && recipientsCoexist(f))) return true;
     if (!!d.negation !== !!f.negation) return true;
     if (foldTense(d) !== foldTense(f)) return true;
     if ((d.modality ?? "REALIS") !== (f.modality ?? "REALIS")) return true;
@@ -213,28 +229,70 @@ function rawHeadings(raw: string): string[] {
 // "EUR 25-35"). Used only for marked retirement; the unmarked
 // interval-compatibility rule (slotsConflict) is unchanged. Durations compare
 // on their base unit, so "90 minutes" -> "1.5 hours" is not a new value.
-function correctedValue(older: Slots, newer: Slots): boolean {
-  if (older.subject !== newer.subject || older.eventId !== newer.eventId || older.relation !== newer.relation) return false;
-  if (!setEq(older.context, newer.context)) return false;
-  if (older.number == null && newer.number == null) return false;
-  const oSec = durationSeconds(older), nSec = durationSeconds(newer);
-  if (oSec !== null && nSec !== null) {
-    if (oSec !== nSec) return true;
-  } else {
-    if ((older.number ?? null) !== (newer.number ?? null)) return true;
-    if ((older.unit ?? null) !== (newer.unit ?? null)) return true;
-  }
-  if ((older.numberHigh ?? null) !== (newer.numberHigh ?? null)) return true;
-  return (older.comparator ?? "EQ") !== (newer.comparator ?? "EQ");
+// REDTEAM24 invariant 4: price and free are one correction family. "Entry
+// costs EUR 20" and "Entry is free" are exclusive values of the same fact, so a
+// marked correction across PRICE and STATUS FREE retires the older one. No
+// other relation joins a family: venue and start time still coexist.
+function correctionFamily(s: Slots): string {
+  if (s.relation === "PRICE") return "PRICE";
+  if (s.relation === "STATUS" && selfAuthority(s).split(",").includes("FREE")) return "PRICE";
+  return s.relation;
+}
+// The only documented equivalence beyond diffSlots' own (duration base unit,
+// tense folding): a correction-marker word kept as residue ("now",
+// "previously") is the lifecycle signal itself, not part of the value.
+function valueResidue(s: Slots): string[] {
+  return (s.residue ?? []).map((r) => {
+    const i = r.indexOf(":");
+    const words = r.slice(i + 1).split(" ").filter((w) => !CORRECTION_MARKER.test(w)).join(" ");
+    return words ? `${r.slice(0, i)}:${words}` : "";
+  }).filter(Boolean);
+}
+function sameCorrectionScope(a: Slots, b: Slots): boolean {
+  return a.subject === b.subject && a.eventId === b.eventId
+    && correctionFamily(a) === correctionFamily(b) && setEq(a.context, b.context);
 }
 
-function retireSuperseded(facts: SourceFact[]): void {
+// REDTEAM24 invariant 2: a MARKED newer fact restates the whole fact, so any
+// change in a meaning-bearing slot (value, range, comparator, unit, object,
+// recipient, quantifiers, negation, date, scope, tense, modality, residue)
+// of the same event, subject, correction family and context retires the older
+// fact. A family crossing (price <-> free) is itself a changed value.
+// Used only for marked retirement; unmarked compatibility (slotsConflict) is
+// separate.
+function correctedValue(older: Slots, newer: Slots): boolean {
+  if (!sameCorrectionScope(older, newer)) return false;
+  if (older.relation !== newer.relation) return true;
+  const o = { ...older, residue: valueResidue(older) }, n = { ...newer, residue: valueResidue(newer) };
+  return diffSlots(o, n).length > 0;
+}
+
+// REDTEAM24 invariant 3: a marked correction and a differing fact in the same
+// scope approved at the SAME instant cannot be ordered (sources carry no
+// revision number and supersedes edges must be strictly newer). Neither is
+// kept: the event/subject/family is tainted and every claim on it HOLDs until
+// an admin resolves the chronology.
+function retireSuperseded(facts: SourceFact[], taints: Taints): void {
+  const differs = (o: SourceFact, n: SourceFact) => slotsConflict(o.slots, n.slots) || correctedValue(o.slots, n.slots);
   for (const older of facts) {
     if (older.retired) continue;
     for (const newer of facts) {
       if (newer === older || newer.unreduced || !newer.marked) continue;
       if (instant(newer.approvedAt) <= instant(older.approvedAt)) continue;
-      if (slotsConflict(older.slots, newer.slots) || correctedValue(older.slots, newer.slots)) { older.retired = true; break; }
+      if (differs(older, newer)) { older.retired = true; break; }
+    }
+  }
+  // second pass over the survivors, so the result never depends on source order
+  for (const a of facts) {
+    if (a.retired) continue;
+    for (const b of facts) {
+      if (b === a || b.retired || b.unreduced || !b.marked) continue;
+      if (a.sourceId === b.sourceId && a.eventId === b.eventId) continue;
+      if (instant(a.approvedAt) !== instant(b.approvedAt)) continue;
+      if (differs(a, b)) {
+        taints.add(familyTaintKey(a.eventId, a.slots));
+        taints.add(familyTaintKey(b.eventId, b.slots));
+      }
     }
   }
 }
@@ -348,9 +406,11 @@ export type Taints = Set<string>;
 const tupleKey = (...parts: string[]) => JSON.stringify(parts);
 // REDTEAM16: a taint covers exactly the entityIdentity it names (RT16-S13-S15).
 const taintKey = (eventId: string, subject: string) => tupleKey(eventId, subject);
+// REDTEAM24: an unordered correction taints only its (event, subject, family).
+const familyTaintKey = (eventId: string, s: Slots) => tupleKey(eventId, s.subject, correctionFamily(s));
 function isTainted(taints: Taints, d: Slots, draftEventId: string): boolean {
   for (const ev of new Set([d.eventId ?? draftEventId, draftEventId])) {
-    if (taints.has(taintKey(ev, "*")) || taints.has(taintKey(ev, d.subject))) return true;
+    if (taints.has(taintKey(ev, "*")) || taints.has(taintKey(ev, d.subject)) || taints.has(familyTaintKey(ev, d))) return true;
   }
   return false;
 }
@@ -469,7 +529,7 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taint
   }
   // validated supersedes metadata retires the named (eventId, sourceId) wholesale
   for (const f of facts) if (supersededKeys.has(srcKey(factEvent.get(f)!, f.sourceId))) f.retired = true;
-  retireSuperseded(facts);
+  retireSuperseded(facts, taints);
   return facts;
 }
 
