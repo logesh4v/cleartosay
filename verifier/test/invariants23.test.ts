@@ -93,18 +93,27 @@ test("inv23-2 unmarked overlapping ranges keep the interval-compatibility rule (
 // ---- invariant 3: epistemic hedges ----
 const hedged = (m: string): Post => [`Entry ${m} cost EUR 20-30.`, "F1", { subject: "Entry", relationVerb: "cost", value: "EUR 20-30" }];
 const plainCost = cost("EUR 20-30");
-test("inv23-3 hedged draft HOLDs against a hedged or a plain source", () => {
+// Conductor ruling (round 23): modality is a compared slot by equality (spec
+// DECISION-GENERIC.md, fixture MD3). A draft repeating the source's exact
+// hedge CLEARs; a hedge never matches a plain claim in either direction.
+test("inv23-3 hedged draft CLEARs only against the identical hedge", () => {
   for (const m of ["may", "might", "could"]) {
-    assert.equal(verdict(hedged(m), hedged(m)).verdict, "HOLD", m);
-    assert.equal(verdict(hedged(m), plainCost).verdict, "HOLD", m);
+    const r = verdict(hedged(m), hedged(m));
+    assert.equal(r.verdict, "CLEAR", `${m}: ${r.reason}`);
+  }
+  assert.equal(verdict(hedged("may"), hedged("might")).verdict, "HOLD");
+});
+test("inv23-3 hedge vs plain HOLDs in both directions", () => {
+  for (const m of ["may", "might", "could"]) {
+    assert.equal(verdict(hedged(m), plainCost).verdict, "HOLD", `draft ${m}`);
+    assert.equal(verdict(plainCost, hedged(m)).verdict, "HOLD", `source ${m}`);
   }
 });
-test("inv23-3 hedged source backs nothing, not even a plain draft", () => {
-  for (const m of ["may", "might", "could"]) assert.equal(verdict(plainCost, hedged(m)).verdict, "HOLD", m);
-});
-test("inv23-3 STATUS and date hedges HOLD; the month May inside a date span is content", () => {
+test("inv23-3 STATUS hedge equality CLEARs and differs from plain; the month May is content", () => {
   const mayFree: Post = ["Entry might be free.", "F9", { subject: "Entry", status: "free" }];
-  assert.equal(verdict(mayFree, mayFree).verdict, "HOLD");
+  assert.equal(verdict(mayFree, mayFree).verdict, "CLEAR");
+  assert.equal(verdict(mayFree, ENTRY_FREE).verdict, "HOLD");
+  assert.equal(verdict(ENTRY_FREE, mayFree).verdict, "HOLD");
   const mayDate: Post = ["The workshop is on 13 May 2027.", "F4", { subject: "The workshop", relationVerb: "is on", date: "13 May 2027" }];
   assert.equal(verdict(mayDate, mayDate).verdict, "CLEAR");
   assert.equal(verdict(plainCost, plainCost).verdict, "CLEAR");
