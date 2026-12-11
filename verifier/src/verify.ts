@@ -4,7 +4,7 @@
 import { randomBytes, createHash } from "node:crypto";
 import type { Slots, SourceFact, VerifyResult, ClaimResult, DatePart } from "./types.ts";
 import type { Extractor } from "./extractor.ts";
-import { typeExtraction, relationDef, bindProvenance, rawUnsafe, approvedHashtags } from "./pipeline.ts";
+import { typeExtraction, relationDef, bindProvenance, rawUnsafe, approvedHashtags, entityScope } from "./pipeline.ts";
 import { ratCmp, ratMulInt } from "./parse.ts";
 import type { Policy } from "./pipeline.ts";
 
@@ -120,14 +120,19 @@ function foldTense(s: Slots): string {
   return s.tense ?? "PRESENT";
 }
 
+// REDTEAM15: subject scope for candidate finding, conflict, retirement and
+// cancellation uses the folded entityScope key, so a case variant can only add
+// a HOLD. Support itself needs the exact-case identity: diffSlots reports
+// "subject" when the exact keys differ, so it is never a full match.
 function subjectMatch(a: Slots, b: Slots): boolean {
-  if (a.subject !== b.subject) return false;
+  if (entityScope(a.subject) !== entityScope(b.subject)) return false;
   return a.eventId === b.eventId || a.eventId === "ORG_WIDE" || b.eventId === "ORG_WIDE";
 }
 
 // Named slot differences between a draft claim and a source fact (same subject+relation).
 function diffSlots(d: Slots, f: Slots): string[] {
   const diffs: string[] = [];
+  if (d.subject !== f.subject) diffs.push("subject");
   const dSec = durationSeconds(d), fSec = durationSeconds(f);
   if (dSec !== null && fSec !== null) {
     // both durations: compare on the base unit, so 1.5 hours == 90 minutes.
@@ -292,7 +297,8 @@ export type Taints = Set<string>;
 // (RT8-P25). The same encoding is used for taints, counts, lookup, edges and
 // retirement.
 const tupleKey = (...parts: string[]) => JSON.stringify(parts);
-const taintKey = (eventId: string, subject: string) => tupleKey(eventId, subject);
+// REDTEAM15: a taint covers every case variant of the subject it names.
+const taintKey = (eventId: string, subject: string) => tupleKey(eventId, entityScope(subject));
 function isTainted(taints: Taints, d: Slots, draftEventId: string): boolean {
   for (const ev of new Set([d.eventId ?? draftEventId, draftEventId])) {
     if (taints.has(taintKey(ev, "*")) || taints.has(taintKey(ev, d.subject))) return true;

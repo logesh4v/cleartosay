@@ -13,6 +13,7 @@ import {
   REPORT_ADVERBS, CONDITION_PARTICLES, CONDITION_VERB_FORMS, CONDITION_STATES,
   CONDITION_NOUNS, CONDITION_MODIFIERS, CONDITION_NAME_HEADS, ORDINAL_WORDS,
   CONDITION_VERB_SHAPES, CONDITION_NAME_CLASS, NOUN_NUMBER, ROMAN_LETTER_IDS, ROLE_DETERMINERS,
+  CASE_FOLD_WORDS,
 } from "./tables.ts";
 import type { NounClass } from "./tables.ts";
 import { parseNumber, parseDate, parseMoney, hasCurrencyMarker, normalizeUrl, isNumberWord } from "./parse.ts";
@@ -167,34 +168,70 @@ interface SubjectRes {
   ambiguous?: boolean;
   unknown?: boolean;
 }
-function resolveSubject(raw: string, policy: Policy): SubjectRes {
+function resolveSubject(raw: string, policy: Policy, atClauseStart: boolean): SubjectRes {
+  // lower-cased here ONLY to classify pronoun / generic-event shapes; the
+  // subject's identity comes from entityIdentity below.
   let s = raw.trim().toLowerCase();
   // a subject led by a possessive pronoun has an unresolved referent ("its doors")
   const firstWord = s.split(/\s+/)[0];
   if (POSSESSIVE_DETERMINERS.includes(firstWord)) return { pronoun: true };
-  if (GENERIC_EVENT_NOUNS.some((g) => s === g || s.includes(g))) return { canonical: "THIS_EVENT" };
   const stripped = s.replace(/^(the|a|an|our|this)\s+/, "");
   if (PRONOUN_SUBJECTS.includes(stripped) || PRONOUN_SUBJECTS.includes(s)) return { pronoun: true };
-  const aliasKey = stripped;
-  const tag = caseTag(raw);
-  if (policy.aliases[aliasKey]) {
-    const ids = policy.aliases[aliasKey];
-    if (ids.length > 1) return { ambiguous: true };
-    return { canonical: ids[0] + tag, orgWide: policy.orgWide.includes(ids[0]) };
-  }
-  if (GENERIC_SUBJECT_NOUNS.has(stripped)) return { canonical: stripped + tag, orgWide: false };
-  return { canonical: stripped + tag, orgWide: false };
+  const ent = entityIdentity(raw, atClauseStart, policy);
+  // REDTEAM15: the generic-event shape is read from the case-preserving folded
+  // surface, so "The Workshop" (a name) is not "the workshop" (this event).
+  if (GENERIC_EVENT_NOUNS.some((g) => ent.folded === g || ent.folded.includes(g))) return { canonical: "THIS_EVENT" };
+  if (ent.ambiguous) return { ambiguous: true };
+  return { canonical: ent.key, orgWide: policy.orgWide.includes(ent.base) };
 }
-// REDTEAM13: lower-casing must not collapse a proper name onto a common word
-// ("May" vs "may", "Bill" vs "bill"). Words outside the closed common set
-// (foldableWord) keep their case in the subject key, so the two surfaces are
-// different subjects. Common role words fold freely.
-// REDTEAM14: the key keeps each such word's exact case-preserving surface, not
-// only its first letter, so an internal capital is identity too ("McKay" vs
-// "Mckay", "GitHub" vs "Github") (RT14-D01..D08). Runs after Unicode validation.
-function caseTag(raw: string): string {
-  const shape = raw.trim().split(/\s+/).filter((w) => w && !foldableWord(w.toLowerCase())).join(" ");
-  return shape ? `|case:${shape}` : "";
+
+// ---------------------------------------------------------------------------
+// REDTEAM15 invariant: ONE entity-identity function. Every entity slot
+// (subject, object, recipient, F5 location / venue id, F10 topic item) gets
+// its compared identity here and nowhere else; the source-scan test in
+// test/invariants15.test.ts fails if a slot is built another way.
+//   - a lower-cased key is used ONLY to find alias candidates (policy keys are
+//     lower case) and to name the canonical entity id;
+//   - the compared identity is that id plus the exact case-preserving surface
+//     (this runs after textUnsafe, so the surface is NFC, Latin-only, with no
+//     invisible code point). "GitHub" != "Github" != "GITHUB", "Hall 2B" !=
+//     "Hall 2b", "NASA" != "nasa", "ẞeta" != "ßeta" in every slot;
+//   - the only case fold: a clause-initial capital ("Entry", "The") of a word
+//     in the closed CASE_FOLD_WORDS identity table (tables.ts). NOUN_NUMBER is
+//     a grammar table and is never consulted, so "Class" != "class" even at a
+//     sentence start (RT15-A01..A14). Currency / unit / time-zone labels and
+//     URL scheme+host are value slots folded by their own parsers (parse.ts),
+//     never entity identity.
+// A leading lower-case (or clause-initial capitalised) determiner is typed by
+// nounRole/quant, not identity, so it is dropped from the surface; the next
+// word is then no longer clause-initial and keeps its case.
+// ---------------------------------------------------------------------------
+// `folded` is the whole surface after that one fold (determiner kept), for
+// shape checks that must stay case-aware (the generic-event subject).
+export interface EntityIdentity { key: string; base: string; folded: string; ambiguous: boolean; }
+export function entityIdentity(surface: string, atClauseStart: boolean, policy: Policy): EntityIdentity {
+  const words = surface.trim().split(/\s+/).filter(Boolean);
+  const first = words[0] ?? "";
+  const low0 = first.toLowerCase();
+  if (atClauseStart && CASE_FOLD_WORDS.has(low0) && first === low0.charAt(0).toUpperCase() + low0.slice(1)) words[0] = low0;
+  const folded = words.join(" ");
+  if (words.length > 1 && ROLE_DETERMINERS.has(words[0])) words.shift();
+  const surfaceId = words.join(" ");
+  const lookup = surfaceId.toLowerCase();
+  const ids = Object.hasOwn(policy.aliases, lookup) ? policy.aliases[lookup] : undefined;
+  if (ids && ids.length > 1) return { key: `AMBIGUOUS:${lookup}`, base: lookup, folded, ambiguous: true };
+  const base = ids && ids.length === 1 ? ids[0] : lookup;
+  return { key: `${base}|case:${surfaceId}`, base, folded, ambiguous: false };
+}
+// The folded candidate key of an entityIdentity key (the part before
+// "|case:"). It may only WIDEN a scope that can HOLD or retire: lifecycle
+// retirement, conflict, cancellation, containment and taint (verify.ts). It is
+// never used to decide that a source supports a draft; support compares the
+// full exact-case key. Without this, a lower-case correction ("Updated: entry
+// is free only for students") would stop retiring "Entry is free" (RT2-A60).
+export function entityScope(key: string): string {
+  const at = key.indexOf("|case:");
+  return at < 0 ? key : key.slice(0, at);
 }
 
 // REDTEAM5 invariant 3: every "only" occurrence is located by position and
@@ -512,12 +549,9 @@ const isWordCh = (c: string | undefined) => !!c && WORD_CH.test(c);
 // (REDTEAM12 R08/R09). Roles are read from the text slice, so the fold never
 // changes a typed value.
 // REDTEAM13: this fold only binds the offsets (role values are read from the
-// text slice, in their own case). Case is compared in resolveSubject: only a
-// closed common role word (a determiner or a NOUN_NUMBER noun) folds there; a
-// proper-name-capable word ("May", "Will", "Turkey") keeps its case.
-export function foldableWord(w: string): boolean {
-  return ROLE_DETERMINERS.has(w) || Object.hasOwn(NOUN_NUMBER, w);
-}
+// text slice, in their own case). Case is compared in entityIdentity: only a
+// clause-initial word of the closed CASE_FOLD_WORDS table folds there
+// (REDTEAM15); a proper-name-capable word ("May", "Class", "GitHub") keeps it.
 function spanReason(text: string, sp: unknown, foldAt = -1): string | null {
   if (!sp || typeof sp !== "object") return "role span";
   const { start, end, surface } = sp as Span;
@@ -1147,19 +1181,6 @@ function isMonthOrWeekday(w: string): boolean {
   return /^(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(w);
 }
 
-// Object / recipient identity. An approved alias resolves to its entity id;
-// any other noun keeps its exact case (only a clause-initial capital folds),
-// so "US" != "us" and "Polish" != "polish" (REDTEAM4 A09, A18). No plural is
-// folded to a singular: "badges" != "a badge" (A22-A30).
-function nounCanon(noun: string, policy: Policy, atClauseStart: boolean): string {
-  const low = noun.trim().toLowerCase();
-  const ids = policy.aliases[low];
-  if (ids && ids.length === 1) return ids[0];
-  if (ids && ids.length > 1) return `AMBIGUOUS:${low}`;
-  const n = noun.trim();
-  return atClauseStart ? n[0].toLowerCase() + n.slice(1) : n;
-}
-
 // REDTEAM4 invariant 6: material-link identity. The material nouns of a LINK
 // clause ("agenda", "slides", "recording") outside the destination span are
 // part of the compared link identity, never discarded.
@@ -1252,7 +1273,11 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
 
   // subject (an implied subject is THIS_EVENT and nothing else)
   let subjRes: SubjectRes = { canonical: "THIS_EVENT" };
-  if (roles.subject) subjRes = resolveSubject(roles.subject, policy);
+  // a clause start is the text start or the start of the embedded clause
+  // after an accepted report prefix (foldAt)
+  const clauseStart = text.length - text.trimStart().length;
+  const atClauseStart = (pos?: number) => pos !== undefined && (pos === clauseStart || pos === foldAt);
+  if (roles.subject) subjRes = resolveSubject(roles.subject, policy, atClauseStart(sc.list.find((n) => n.role === "subject")?.span.start));
   if (subjRes.pronoun) return { ...base, kind: "hold", reason: "pronoun subject" };
   if (subjRes.ambiguous) return { ...base, kind: "hold", reason: "ambiguous alias" };
   const subjectKey = subjRes.canonical;
@@ -1444,10 +1469,14 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   // subject/object by frame (role order). Object and recipient identity keep
   // case and number; an alias resolves to its entity id.
   let subject = subjRes.canonical ?? "THIS_EVENT";
-  const atStart = (role: string) => spanOf(role)?.start === text.length - text.trimStart().length;
-  let object: string | null = objNoun ? nounCanon(objNoun.noun, policy, atStart("object")) : null;
-  let recipient: string | null = sc.reflexive ? subject : recNoun ? nounCanon(recNoun.noun, policy, atStart("recipient")) : null;
-  if ((object ?? "").startsWith("AMBIGUOUS:") || (recipient ?? "").startsWith("AMBIGUOUS:")) return { ...base, subjectKey, kind: "hold", reason: "ambiguous alias" };
+  // nounRole already split off the determiner, so the noun is clause-initial
+  // only when the role span is and no determiner was split from inside it.
+  const nounStart = (role: string, nr: NounRole) => atClauseStart(spanOf(role)?.start) && nr.noun === text.slice(spanOf(role)!.start, spanOf(role)!.end);
+  const objId = objNoun ? entityIdentity(objNoun.noun, nounStart("object", objNoun), policy) : null;
+  const recId = !sc.reflexive && recNoun ? entityIdentity(recNoun.noun, nounStart("recipient", recNoun), policy) : null;
+  if (objId?.ambiguous || recId?.ambiguous) return { ...base, subjectKey, kind: "hold", reason: "ambiguous alias" };
+  let object: string | null = objId ? objId.key : null;
+  let recipient: string | null = sc.reflexive ? subject : recId ? recId.key : null;
   if (converse) {
     // converse synonym keeps the DECLARED order: subject stays the surface subject.
     // (handled by the stub placing surfaces in declared order)
@@ -1469,7 +1498,9 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   // (REDTEAM A28, A31).
   if (relationId === "TOPIC" && roles.topics) {
     const op = /\bor\b/.test(lowText) ? "OR" : "AND";
-    object = op + ":" + roles.topics.map((t) => t.trim().toLowerCase()).sort().join("|");
+    const items = roles.topics.map((t, i) => entityIdentity(t, atClauseStart(c.spans?.topics?.[i]?.start), policy));
+    if (items.some((x) => x.ambiguous)) return { ...base, subjectKey, kind: "hold", reason: "ambiguous alias" };
+    object = op + ":" + items.map((x) => x.key).sort().join("|");
   }
   // LINK / material location: the link or location surface is the compared slot,
   // so "the link is on the event page" never matches a different destination.
@@ -1503,7 +1534,8 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
 function correctsSame(a: TypedClause, b: TypedClause): boolean {
   if (!a.slots || !b.slots) return false;
   const x = a.slots, y = b.slots;
-  if (x.subject !== y.subject || x.relation !== y.relation) return false;
+  // REDTEAM15: folded scope, so a case variant sibling still counts as a correction
+  if (entityScope(x.subject) !== entityScope(y.subject) || x.relation !== y.relation) return false;
   if ((x.number ?? null) !== (y.number ?? null)) return true;
   if ((x.object ?? null) !== (y.object ?? null)) return true;
   if (!!x.negation !== !!y.negation) return true;

@@ -338,6 +338,19 @@ export const CONDITION_VERB_SHAPES: Record<string, readonly VerbShape[]> = {
 // workshop"). Every other word is proper-name-capable ("May", "Will", "Bill")
 // and must keep its exact case (pipeline.ts spanReason, resolveSubject).
 export const ROLE_DETERMINERS = new Set(["the", "a", "an", "this", "our"]);
+// REDTEAM15: the ONLY words whose case entityIdentity (pipeline.ts) may fold,
+// and only their sentence-initial capital ("Entry" at a clause start ==
+// "entry"). It is an identity table, kept apart from NOUN_NUMBER (a grammar
+// table): a word listed here can never name a configured proper entity, so
+// "Class", "News", "Data", "Team", "Guest" are deliberately absent and keep
+// their exact case. shortcut: a fixed list, move to a per-policy
+// case-insensitive alias marker when admins configure common aliases.
+export const CASE_FOLD_WORDS = new Set<string>([
+  ...ROLE_DETERMINERS,
+  // event-process nouns and plural role nouns that are never configured as a
+  // proper entity name
+  "entry", "registration", "participants", "guests",
+]);
 // REDTEAM12: closed noun-number table for who/which agreement. The antecedent
 // number comes from this table (or a condition name, always singular) and
 // never from a spelling guess. "ambiguous" (collectives that take either
