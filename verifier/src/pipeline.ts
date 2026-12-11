@@ -834,6 +834,20 @@ function vocativeCommand(text: string, sc: SpanCheck): boolean {
   return baseFormVerb(text.slice(verb.start, verb.end));
 }
 
+// REDTEAM23 invariant 3: epistemic "may", "might" or "could" anywhere outside
+// a content role span (so "13 May 2027" and a name stay content) is
+// uncertainty, not an assertion. It HOLDs a draft and leaves a source clause
+// unreduced BEFORE any matching, so a hedged source can never back an equally
+// hedged draft. The reason keeps the existing "slot modality" name (fixture MD1).
+// This overturns the older hedge-equality CLEAR posts (fixture MD3, RT9-P22,
+// RT10-P20, RT11-P14, RT12-P15): see VERIFIER-REPORT-24.md.
+const EPISTEMIC = new Set(["may", "might", "could"]);
+function epistemicHedge(text: string, sc: SpanCheck): boolean {
+  const inSpan = (t: Tok, sp: Span) => t.start < sp.end && sp.start < t.end;
+  return tokensOf(text).some((t) => EPISTEMIC.has(t.low)
+    && !sc.list.some((n) => n.role !== "relationVerb" && inSpan(t, n.span)));
+}
+
 
 // Frame order read from span offsets (spec 5.2 step 1). A model that swaps
 // subject/object dies here.
@@ -1563,6 +1577,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (invertedAux(text, sc, c.frame, exclusions)) return { ...base, kind: "hold", reason: "question" };
   if (!statusDeclarative(sc, roles)) return { ...base, kind: "hold", reason: "imperative" };
   if (vocativeCommand(text, sc)) return { ...base, kind: "hold", reason: "vocative command" };
+  if (epistemicHedge(text, sc)) return { ...base, kind: "hold", reason: "slot modality" };
 
   // subject (an implied subject is THIS_EVENT and nothing else)
   let subjRes: SubjectRes = { canonical: "THIS_EVENT" };
