@@ -344,6 +344,10 @@ function validSupersession(sources: SourceInput[], taints: Taints): Set<string> 
 // admin-approved (any other one fails binding and taints the event).
 const stripHashtags = (t: string) => t.replace(/#[A-Za-z0-9_]+(?![\p{L}\p{N}_])/gu, " ");
 
+export function quarantined(typed: readonly { kind: string }[]): boolean {
+  return typed.some((t) => t.kind === "hold");
+}
+
 function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taints): SourceFact[] {
   const facts: SourceFact[] = [];
   const supersededKeys = validSupersession(input.sources, taints);
@@ -377,6 +381,17 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taint
         if (!typed.some((t) => t.kind === "fact")) taints.add(taintKey(src.eventId, "*"));
         for (const t of typed) if (t.kind === "hold") taints.add(taintKey(src.eventId, scopeOf(t)));
       }
+    }
+    // REDTEAM13 invariant: an approved source with any non-framing clause that
+    // HOLDs (cannot be read) is quarantined, marked or not. It supports no
+    // CLEAR at all, and it taints every subject it names; an unreadable clause
+    // with no resolved subject ("It holds 41 people") taints the whole event.
+    if (quarantined(typed)) {
+      if (!src.retired) {
+        const scopeOf = (t: { subjectKey?: string; slots?: Slots }) => t.slots?.subject ?? t.subjectKey ?? "*";
+        for (const t of typed) if (t.kind !== "framing") taints.add(taintKey(t.slots?.eventId ?? src.eventId, scopeOf(t)));
+      }
+      continue;
     }
     for (const t of typed) {
       if (t.kind !== "fact" || !t.slots) continue; // framing/hold/unreduced support nothing
@@ -436,9 +451,12 @@ export function verify(input: CheckInput, extractor: Extractor): VerifyResult {
       if (!holdReason) { holdReason = t.reason; }
       continue;
     }
-    const m = isTainted(taints, t.slots, input.eventId)
+    // A taint overturns only a CLEAR; a claim that HOLDs anyway keeps its own
+    // reason (a quarantined source's facts are not in `facts` at all).
+    const matched = matchClaim(t.slots, facts, !!t.dependent, !!t.disjunct);
+    const m = matched.verdict === "CLEAR" && isTainted(taints, t.slots, input.eventId)
       ? { verdict: "HOLD" as const, reason: "tainted source", differing: undefined, nearest: undefined }
-      : matchClaim(t.slots, facts, !!t.dependent, !!t.disjunct);
+      : matched;
     const ok = m.verdict === "CLEAR";
     claims.push({
       clauseId: t.clauseId, text: t.text, kind: "fact", ok, frame: undefined,

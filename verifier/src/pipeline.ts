@@ -12,7 +12,7 @@ import {
   HEDGE_LABELS, EVENT_VOCAB, REPORT_VERB_FORMS, COMMUNICATION_VERB_FORMS, REPORTER_NOUNS, REPORTER_DETERMINERS,
   REPORT_ADVERBS, CONDITION_PARTICLES, CONDITION_VERB_FORMS, CONDITION_STATES,
   CONDITION_NOUNS, CONDITION_MODIFIERS, CONDITION_NAME_HEADS, ORDINAL_WORDS,
-  CONDITION_VERB_SHAPES, CONDITION_NAME_CLASS, NOUN_NUMBER, ROMAN_LETTER_IDS,
+  CONDITION_VERB_SHAPES, CONDITION_NAME_CLASS, NOUN_NUMBER, ROMAN_LETTER_IDS, ROLE_DETERMINERS,
 } from "./tables.ts";
 import type { NounClass } from "./tables.ts";
 import { parseNumber, parseDate, parseMoney, hasCurrencyMarker, normalizeUrl, isNumberWord } from "./parse.ts";
@@ -176,13 +176,23 @@ function resolveSubject(raw: string, policy: Policy): SubjectRes {
   const stripped = s.replace(/^(the|a|an|our|this)\s+/, "");
   if (PRONOUN_SUBJECTS.includes(stripped) || PRONOUN_SUBJECTS.includes(s)) return { pronoun: true };
   const aliasKey = stripped;
+  const tag = caseTag(raw);
   if (policy.aliases[aliasKey]) {
     const ids = policy.aliases[aliasKey];
     if (ids.length > 1) return { ambiguous: true };
-    return { canonical: ids[0], orgWide: policy.orgWide.includes(ids[0]) };
+    return { canonical: ids[0] + tag, orgWide: policy.orgWide.includes(ids[0]) };
   }
-  if (GENERIC_SUBJECT_NOUNS.has(stripped)) return { canonical: stripped, orgWide: false };
-  return { canonical: stripped, orgWide: false };
+  if (GENERIC_SUBJECT_NOUNS.has(stripped)) return { canonical: stripped + tag, orgWide: false };
+  return { canonical: stripped + tag, orgWide: false };
+}
+// REDTEAM13: lower-casing must not collapse a proper name onto a common word
+// ("May" vs "may", "Bill" vs "bill"). Words outside the closed common set
+// (foldableWord) keep their first-letter case in the subject key, so the two
+// surfaces are different subjects. Common role words fold freely.
+function caseTag(raw: string): string {
+  const shape = raw.trim().split(/\s+/).filter((w) => w && !foldableWord(w.toLowerCase()))
+    .map((w) => (w[0] === w[0].toLowerCase() ? "l" : "U")).join("");
+  return shape ? `|case:${shape}` : "";
 }
 
 // REDTEAM5 invariant 3: every "only" occurrence is located by position and
@@ -499,6 +509,13 @@ const isWordCh = (c: string | undefined) => !!c && WORD_CH.test(c);
 // like the sentence start, so the same first-letter case fold applies there
 // (REDTEAM12 R08/R09). Roles are read from the text slice, so the fold never
 // changes a typed value.
+// REDTEAM13: this fold only binds the offsets (role values are read from the
+// text slice, in their own case). Case is compared in resolveSubject: only a
+// closed common role word (a determiner or a NOUN_NUMBER noun) folds there; a
+// proper-name-capable word ("May", "Will", "Turkey") keeps its case.
+export function foldableWord(w: string): boolean {
+  return ROLE_DETERMINERS.has(w) || Object.hasOwn(NOUN_NUMBER, w);
+}
 function spanReason(text: string, sp: unknown, foldAt = -1): string | null {
   if (!sp || typeof sp !== "object") return "role span";
   const { start, end, surface } = sp as Span;
@@ -867,8 +884,11 @@ function nameId(w: string): boolean {
 // REDTEAM12: the who/which antecedent's number and class, from the closed
 // NOUN_NUMBER table or a condition name (HEAD ID, singular). No spelling
 // guess: an unlisted or ambiguous-number antecedent is null (unparsed, HOLD).
-function antecedent(text: string, start: number): { num: Num; cls: NounClass | null } | null {
-  const before = tokensOf(text).filter((t) => t.end <= start);
+// REDTEAM13: the antecedent is the bound SUBJECT role span (boundSubject),
+// never the last raw token before the marker; number and class are read from
+// that span's own head token.
+function antecedent(text: string, subject: Span): { num: Num; cls: NounClass | null } | null {
+  const before = tokensOf(text).filter((t) => t.start >= subject.start && t.end <= subject.end);
   const prev = before[before.length - 1];
   if (!prev) return null;
   const raw = (t: Tok) => text.slice(t.start, t.end);
@@ -878,7 +898,21 @@ function antecedent(text: string, start: number): { num: Num; cls: NounClass | n
   if (n !== "sg" && n !== "pl") return null;
   return { num: n, cls: CONDITION_NOUNS[prev.low]?.cls ?? null };
 }
-export function parseConditionRange(text: string, range: { start: number; end: number }): boolean {
+// REDTEAM13: who/which binds to the role span immediately before the marker,
+// with only whitespace and commas between. That span must be the clause's
+// subject; another role or context span in between ("The class, with
+// participants, which are ready") leaves no bound subject (unparsed, HOLD).
+export function boundSubject(text: string, start: number, list: readonly { role: string; span: Span }[]): Span | null {
+  let end = -1;
+  for (const n of list) if (n.span.end <= start && n.span.end > end) end = n.span.end;
+  if (end < 0) return null;
+  const last = list.filter((n) => n.span.end === end);
+  const subj = last.find((n) => n.role === "subject");
+  if (!subj || last.some((n) => n.role === "context")) return null;
+  if (!/^[\s,]*$/.test(text.slice(end, start))) return null;
+  return subj.span;
+}
+export function parseConditionRange(text: string, range: { start: number; end: number }, subject: Span | null = null): boolean {
   const raw = text.slice(range.start, range.end);
   if (!/^[A-Za-z0-9 -]+$/.test(raw.trimEnd())) return false; // no punctuation inside the range
   const ts = tokensOf(text).filter((t) => t.start >= range.start && t.end <= range.end);
@@ -909,7 +943,9 @@ export function parseConditionRange(text: string, range: { start: number; end: n
     if (Object.hasOwn(cop, t.low)) {
       if (cop[t.low] !== num) return false;
       const j = i + 1;
-      if (j + 1 === ts.length && ts[j].low === r(ts[j]) && CONDITION_STATES.has(ts[j].low)) return true;
+      // REDTEAM13: a state that is also a condition verb's past participle
+      // ("doors are closed") may be an eventive passive, so it is unparsed.
+      if (j + 1 === ts.length && ts[j].low === r(ts[j]) && CONDITION_STATES.has(ts[j].low) && !eventParticiple(ts[j].low)) return true;
       return np(j).some(([e]) => e === ts.length);
     }
     // REDTEAM12: the verb's arguments must match one of its lemma's listed
@@ -919,8 +955,10 @@ export function parseConditionRange(text: string, range: { start: number; end: n
     const tail = (v: { lemma: string }, j: number, finite: boolean): boolean =>
       !!subj && (CONDITION_VERB_SHAPES[v.lemma] ?? []).some((s) => {
         if (!s.subj.has(subj)) return false;
-        if (s.particle === "out") return particle(j) && ts[j].low === "out" && j + 1 === ts.length;
-        if (s.obj === null) return j === ts.length || (particle(j) && j + 1 === ts.length);
+        // REDTEAM13: a particle parses only when this shape lists it.
+        const listed = j + 1 === ts.length && particle(j) && !!s.particles?.has(ts[j].low);
+        if (s.particleRequired) return listed;
+        if (s.obj === null) return j === ts.length || listed;
         const obj = s.obj;
         return finite && np(j).some(([e, , c]) => e === ts.length && obj.has(c));
       });
@@ -935,19 +973,25 @@ export function parseConditionRange(text: string, range: { start: number; end: n
     return tail(v, i + 1, t.low !== v.lemma);
   };
   if (sub === "when") return np(1).some(([i, num, cls]) => vp(i, num, cls));
-  const ante = antecedent(text, range.start);
+  if (!subject) return false;
+  const ante = antecedent(text, subject);
   return !!ante && vp(1, ante.num, ante.cls);
+}
+// REDTEAM13: a past form of a condition event verb ("closed") read after a
+// copula may be an eventive passive, never a settled state.
+export function eventParticiple(w: string): boolean {
+  return Object.hasOwn(CONDITION_VERB_FORMS, w) && CONDITION_VERB_FORMS[w].forms.has("past");
 }
 
 // REDTEAM9 invariant 2, REDTEAM10 allowlist: a condition range is classified
 // before it is skipped. A fronted who/which range ("Who can register, entry is
 // free") is a question; otherwise it is declarative only when
 // parseConditionRange accounts for every token, else unparsed (HOLD).
-function classifyCondition(text: string, range: { start: number; end: number }): ForceExclusion["force"] {
+function classifyCondition(text: string, range: { start: number; end: number }, list: readonly { role: string; span: Span }[]): ForceExclusion["force"] {
   const before = tokensOf(text).filter((t) => t.end <= range.start);
   const sub = tokensOf(text).find((t) => t.start >= range.start)?.low ?? "";
   if (before.every((t) => CONNECTOR_WORDS.has(t.low)) && sub !== "when") return "interrogative";
-  return parseConditionRange(text, range) ? "declarative" : "unparsed";
+  return parseConditionRange(text, range, boundSubject(text, range.start, list)) ? "declarative" : "unparsed";
 }
 
 // The condition range: from the subordinator to the first non-context role
@@ -965,7 +1009,8 @@ function conditionRange(text: string, start: number, list: readonly { role: stri
   let end = whole.end;
   for (const n of list) if (n.role !== "context" && n.span.start > start && n.span.start < end) end = n.span.start;
   const bounded = trim(end);
-  if (parseConditionRange(text, bounded) || !parseConditionRange(text, whole)) return bounded;
+  const subj = boundSubject(text, start, list);
+  if (parseConditionRange(text, bounded, subj) || !parseConditionRange(text, whole, subj)) return bounded;
   return whole;
 }
 
@@ -975,13 +1020,14 @@ function forceExclusions(
   rf: { kind: "assertive" | "block" | null; prefixEnd: number },
   condRange: { start: number; end: number } | null,
   policy: Policy,
+  list: readonly { role: string; span: Span }[],
 ): ForceExclusion[] {
   const out: ForceExclusion[] = [];
   if (rf.kind === "assertive") {
     out.push({ kind: "report", start: 0, end: rf.prefixEnd, force: classifyReportPrefix(text, rf.prefixEnd - 4, policy) });
   }
   if (condRange) {
-    out.push({ kind: "condition", ...condRange, force: classifyCondition(text, condRange) });
+    out.push({ kind: "condition", ...condRange, force: classifyCondition(text, condRange, list) });
   }
   return out;
 }
@@ -1198,7 +1244,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   // and only that range is ever consumed as the condition.
   const condRange = cond ? conditionRange(text, cond.start, sc.list) : null;
   const condPhrase = condRange ? text.slice(condRange.start, condRange.end).trim().toLowerCase() : null;
-  const exclusions = forceExclusions(text, rf, condRange, policy);
+  const exclusions = forceExclusions(text, rf, condRange, policy, sc.list);
   if (exclusions.some((x) => x.force === "unparsed")) return { ...base, kind: "hold", reason: "unparsed range" };
   if (invertedAux(text, sc, c.frame, exclusions)) return { ...base, kind: "hold", reason: "question" };
 
@@ -1324,13 +1370,17 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   }
 
   // modality
+  // REDTEAM13 R13: modality and tense are read from the asserted core after
+  // an accepted report prefix, as negation is; the reporter's own auxiliary
+  // ("The venue had stated that") is not a slot of the embedded fact. The
+  // prefix itself is consumed whole above.
   let modality: Modality = "REALIS";
-  const mod = findModality(text);
+  const mod = findModality(coreForNeg);
   if (mod) { modality = mod.modality; consumedCues.push(mod.phrase); }
 
   // tense
-  let tense: Tense = findTense(text, relVerb);
-  for (const a of [...FUTURE_AUX, ...PAST_AUX]) if (hasWord(text, a)) consumedCues.push(a);
+  let tense: Tense = findTense(coreForNeg, relVerb);
+  for (const a of [...FUTURE_AUX, ...PAST_AUX]) if (hasWord(coreForNeg, a)) consumedCues.push(a);
 
   // authority / context scope
   // REDTEAM10: a parsed report prefix is attribution, not scope: its verb

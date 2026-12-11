@@ -238,7 +238,9 @@ export const REPORTER_DETERMINERS = new Set(["the", "this", "our"]);
 // One optional manner/time adverb inside a report prefix. Closed.
 export const REPORT_ADVERBS = new Set(["formally", "officially", "publicly", "already", "also", "again", "recently"]);
 
-// Closed adverbial particles allowed after a condition verb ("who arrive early").
+// Closed adverbial particles that may follow a condition verb ("who arrive
+// early"). REDTEAM13: this is only the vocabulary; a particle parses after a
+// verb only when that lemma's VerbShape lists it (CONDITION_VERB_SHAPES).
 export const CONDITION_PARTICLES = new Set(["early", "late", "online", "up", "out"]);
 
 // REDTEAM11: every slot of the condition grammar is a closed table. A token
@@ -301,27 +303,41 @@ export const CONDITION_NOUNS: Record<string, { num: "sg" | "pl"; cls: NounClass 
 };
 // Per-lemma argument shapes. A use of a condition verb parses only when one of
 // its lemma's shapes lists the subject class and, for a transitive shape, the
-// object class. obj null = intransitive (no object; an optional closed
-// particle). particle "out" = that particle is required and nothing follows.
-// Any verb-object pair not listed here is unparsed (HOLD); there is no
-// shared object path for all finite verbs.
-export interface VerbShape { subj: ReadonlySet<NounClass>; obj: ReadonlySet<NounClass> | null; particle?: "out" }
+// object class. obj null = intransitive (no object).
+// REDTEAM13: particles live on the shape. `particles` lists the only
+// meaning-preserving particles that may follow this lemma (none by default);
+// `particleRequired` means one listed particle must follow ("sell out").
+// Any verb-object or verb-particle pair not listed here is unparsed (HOLD);
+// there is no shared object or particle path for all verbs.
+export interface VerbShape {
+  subj: ReadonlySet<NounClass>;
+  obj: ReadonlySet<NounClass> | null;
+  particles?: ReadonlySet<string>;
+  particleRequired?: boolean;
+}
 const S = (...c: NounClass[]): ReadonlySet<NounClass> => new Set(c);
+const P = (...p: string[]): ReadonlySet<string> => new Set(p);
 const PEOPLE = S("person", "organiser");
+const TIMING = P("early", "late");
 export const CONDITION_VERB_SHAPES: Record<string, readonly VerbShape[]> = {
-  register: [{ subj: PEOPLE, obj: null }],
-  arrive: [{ subj: PEOPLE, obj: null }],
-  attend: [{ subj: PEOPLE, obj: null }],
-  join: [{ subj: PEOPLE, obj: null }],
-  open: [{ subj: S("place", "access", "process"), obj: null }, { subj: S("organiser"), obj: S("access", "place") }],
-  close: [{ subj: S("place", "access", "process"), obj: null }, { subj: S("organiser"), obj: S("access", "place") }],
-  start: [{ subj: S("access", "process"), obj: null }],
-  begin: [{ subj: S("access", "process"), obj: null }],
-  end: [{ subj: S("access", "process"), obj: null }],
-  finish: [{ subj: S("access", "process"), obj: null }],
+  register: [{ subj: PEOPLE, obj: null, particles: P("early", "late", "online") }],
+  arrive: [{ subj: PEOPLE, obj: null, particles: P("early", "late", "online") }],
+  attend: [{ subj: PEOPLE, obj: null, particles: P("online") }],
+  join: [{ subj: PEOPLE, obj: null, particles: P("online") }],
+  open: [{ subj: S("place", "access", "process"), obj: null, particles: TIMING }, { subj: S("organiser"), obj: S("access", "place") }],
+  close: [{ subj: S("place", "access", "process"), obj: null, particles: TIMING }, { subj: S("organiser"), obj: S("access", "place") }],
+  start: [{ subj: S("access", "process"), obj: null, particles: TIMING }],
+  begin: [{ subj: S("access", "process"), obj: null, particles: TIMING }],
+  end: [{ subj: S("access", "process"), obj: null, particles: TIMING }],
+  finish: [{ subj: S("access", "process"), obj: null, particles: TIMING }],
   clear: [{ subj: S("payment"), obj: null }],
-  sell: [{ subj: S("ticket"), obj: null, particle: "out" }],
+  sell: [{ subj: S("ticket"), obj: null, particles: P("out"), particleRequired: true }],
 };
+// REDTEAM13: closed set of common role words whose first letter may be
+// case-folded at a clause start ("The organiser confirmed that | the
+// workshop"). Every other word is proper-name-capable ("May", "Will", "Bill")
+// and must keep its exact case (pipeline.ts spanReason, resolveSubject).
+export const ROLE_DETERMINERS = new Set(["the", "a", "an", "this", "our"]);
 // REDTEAM12: closed noun-number table for who/which agreement. The antecedent
 // number comes from this table (or a condition name, always singular) and
 // never from a spelling guess. "ambiguous" (collectives that take either
