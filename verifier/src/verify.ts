@@ -475,8 +475,14 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taint
     const headings = [...rawHeadings(lexText), ...(prov?.headings ?? [])];
     const unknownHeading = headings.some((h) => !KNOWN_HEADINGS.has(h));
     // trusted metadata first, lexical marker and known heading as backup
-    const marked = src.lifecycle === "correction" || (src.supersedes?.length ?? 0) > 0
-      || CORRECTION_MARKER.test(lexText) || headings.some((h) => KNOWN_HEADINGS.has(h));
+    // REDTEAM26 fix 2: only admin-supplied lifecycle (correction, validated
+    // supersedes) and a known heading, which heads the whole source, mark the
+    // source. A lexical correction word marks only the fact whose OWN clause
+    // carries it outside entity and link spans (factMarked below). The
+    // source-wide lexical scan survives only for taints, which can only HOLD.
+    const sourceMarked = src.lifecycle === "correction" || (src.supersedes?.length ?? 0) > 0
+      || headings.some((h) => KNOWN_HEADINGS.has(h));
+    const marked = sourceMarked || CORRECTION_MARKER.test(lexText);
     // An unsafe, unbound (offsets/tiling failed) or unknown-heading source is
     // unreadable: it backs nothing and taints its whole event, so a stale fact
     // is never reused past it (REDTEAM5 A04, A05, A13, A51-A55, A60).
@@ -520,7 +526,7 @@ function buildSourceFacts(input: CheckInput, extractor: Extractor, taints: Taint
         retired: src.retired,
         dependent: t.dependent,
         disjunct: t.disjunct,
-        marked,
+        marked: sourceMarked || CORRECTION_MARKER.test(stripHashtags(t.markerText ?? "")),
         slots: t.slots,
       };
       facts.push(fact);

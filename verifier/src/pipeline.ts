@@ -96,6 +96,7 @@ export interface TypedClause {
   disjunct?: boolean; // its sentence joins clauses with "or" (raw-derived connector)
   hedge?: boolean; // carries an uncertainty label ("unconfirmed")
   subjectKey?: string; // resolved subject, when the spans were sound (lifecycle taint scope)
+  markerText?: string; // fact clause text with entity and link spans blanked (lexical correction scan)
 }
 
 function tokenize(text: string): string[] {
@@ -810,6 +811,29 @@ function statusDeclarative(sc: SpanCheck, roles: CheckedRoles): boolean {
   return !resolveRelation(roles.status ?? "");
 }
 
+// REDTEAM26 fix 3: positive copula grammar for base-form "be". After an
+// explicit subject, "be" is a finite predicate only when a closed modal or
+// future auxiliary licenses it ("Entry may be free", "Entry will not be
+// free", "Entry is going to be free"). A bare "be" ("Entry be free", "The
+// workshop be in Hall A") is a command or not English, and HOLDs in drafts
+// and sources alike. Words inside entity and link spans are names, not verbs.
+const BE_LICENSORS: ReadonlySet<string> = new Set(["may", "might", "must", "should", "can", "could", "will", "would", "shall"]);
+function licensedBe(text: string, sc: SpanCheck): boolean {
+  const subject = sc.list.find((n) => n.role === "subject")?.span;
+  if (!subject) return true; // subjectless clauses have their own fragment grammar
+  const named = sc.list.filter((n) => ENTITY_ROLES.has(n.role) || n.role === "link").map((n) => n.span);
+  const toks = tokensOf(text).filter((t) => t.start >= subject.end && !named.some((sp) => t.start < sp.end && sp.start < t.end));
+  for (let i = 0; i < toks.length; i++) {
+    if (toks[i].low !== "be") continue;
+    let j = i - 1;
+    while (j >= 0 && toks[j].low === "not") j--;
+    const prev = j >= 0 ? toks[j].low : "";
+    const ok = BE_LICENSORS.has(prev) || (prev === "to" && j > 0 && toks[j - 1].low === "going");
+    if (!ok) return false;
+  }
+  return true;
+}
+
 // REDTEAM23 invariant 1: an explicit noun followed ONLY by vocative
 // punctuation and then a base-form relation verb is an address plus a command
 // ("Entry, be free.", "Hall A, hold 80 seats."), whatever the relation. It
@@ -866,22 +890,61 @@ function untypedDelimiter(text: string, outside: string, frame: string | undefin
 
 // REDTEAM25 invariant 2: a period inside an exact, validated declared-proper
 // alias span ("Dr. Asha" declared with that exact proper form) is part of the
-// identity, not a sentence terminator. Those spans are masked (same length, so
-// no text is joined) before the terminator gate; every other period keeps the
-// fail-closed sentence-boundary rule. A declared form ending in a terminator is
-// never masked.
+// identity, not a sentence terminator.
+// REDTEAM26 fix 1: the span is never masked whole. Sentence force is read on
+// the raw punctuation; the ONLY characters neutralised are single periods the
+// abbreviation validator accepts. "!", "?", an ellipsis, a doubled period, or
+// a period after a word outside the closed abbreviation tables is never
+// masked, so an admin-declared name ("Hall A. Hold", "Entry. Be", "Hall A!
+// Hold") cannot swallow a sentence boundary. Accepted shapes, each a whole
+// whitespace token of the span:
+//   - an initialism of two or more capital letters, each followed by "."
+//     ("U.S.", "A.I.");
+//   - a title from TITLE_ABBR followed by more of the alias ("Dr. Asha");
+//   - a post-nominal from POSTNOMINAL_ABBR after an earlier alias word
+//     ("Acme Inc.", "Ravi Jr.").
+// The word after an accepted period (inside the span, or the clause's next
+// word when the period ends the span) must not be a base-form predicate, and
+// a period ending the span must be followed by the clause end or a lower-case
+// word (an upper-case word there starts another sentence).
+// shortcut: closed English abbreviation tables; extend them only by ruling.
 const ENTITY_ROLES = new Set(["subject", "object", "recipient", "topics"]);
+const TITLE_ABBR: ReadonlySet<string> = new Set(["dr", "mr", "mrs", "ms", "mx", "prof", "st", "mt", "fr", "rev"]);
+const POSTNOMINAL_ABBR: ReadonlySet<string> = new Set(["jr", "sr", "inc", "ltd", "co", "corp", "plc", "llc"]);
+const INITIALISM = /^(?:\p{Lu}\.){2,}$/u;
+const ABBR_WORD = /^(\p{L}+)\.$/u;
+function abbreviationPeriods(s: string, after: string): number[] | null {
+  const toks = [...s.matchAll(/\S+/g)];
+  const periods: number[] = [];
+  for (let i = 0; i < toks.length; i++) {
+    const w = toks[i][0], at = toks[i].index!;
+    if (!w.includes(".")) continue;
+    const last = i === toks.length - 1;
+    const m = ABBR_WORD.exec(w), base = m?.[1].toLowerCase() ?? "";
+    const ok = INITIALISM.test(w)
+      || (!!m && TITLE_ABBR.has(base) && !last)
+      || (!!m && POSTNOMINAL_ABBR.has(base) && i > 0);
+    if (!ok) return null;
+    const next = last ? (/^\s+(\S+)/.exec(after)?.[1] ?? "") : toks[i + 1][0];
+    if (next && baseFormVerb(next.replace(/[^\p{L}]/gu, ""))) return null;
+    if (last && after !== "" && !/^\s+\p{Ll}/u.test(after)) return null;
+    for (let j = 0; j < w.length; j++) if (w[j] === ".") periods.push(at + j);
+  }
+  return periods;
+}
 function maskDeclaredProper(text: string, sc: SpanCheck, policy: Policy): string {
-  let out = text;
+  const out = text.split(""); // UTF-16 units, the same units as span offsets
   for (const n of sc.list) {
     if (!ENTITY_ROLES.has(n.role)) continue;
     const s = text.slice(n.span.start, n.span.end), k = s.toLowerCase();
     const ids = Object.hasOwn(policy.aliases, k) ? policy.aliases[k] : undefined;
     const form = Object.hasOwn(policy.properForms ?? {}, k) ? policy.properForms![k] : undefined;
-    if (!ids || ids.length !== 1 || form !== s || /[.!\u2026]$/.test(s)) continue;
-    out = out.slice(0, n.span.start) + "x".repeat(s.length) + out.slice(n.span.end);
+    if (!ids || ids.length !== 1 || form !== s) continue;
+    const periods = abbreviationPeriods(s, text.slice(n.span.end));
+    if (!periods) continue;
+    for (const p of periods) out[n.span.start + p] = "x";
   }
-  return out;
+  return out.join("");
 }
 
 
@@ -1011,7 +1074,11 @@ export const QUANT_WORDS = new Set(["each", "every", "all", "some", "most", "any
 interface Tok { start: number; end: number; low: string; }
 function tokensOf(text: string): Tok[] {
   const out: Tok[] = [];
-  for (const m of text.matchAll(/\S+/g)) {
+  // REDTEAM26 fix 4: a round bracket is its own token, never glued to a word
+  // ("Hall B(80 seats)" reads as "B", "(", "80"). The bracket itself is not a
+  // word: untypedDelimiter reads every bracket from the raw text, so splitting
+  // here opens no skip path.
+  for (const m of text.matchAll(/[^\s()]+/g)) {
     let s = m.index!, e = s + m[0].length;
     while (s < e && /[.,;:!?()"']/.test(text[s])) s++;
     while (e > s && /[.,;:!?()"']/.test(text[e - 1])) e--;
@@ -1624,6 +1691,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (invertedAux(text, sc, c.frame, exclusions)) return { ...base, kind: "hold", reason: "question" };
   if (!statusDeclarative(sc, roles)) return { ...base, kind: "hold", reason: "imperative" };
   if (vocativeCommand(text, sc)) return { ...base, kind: "hold", reason: "vocative command" };
+  if (!licensedBe(text, sc)) return { ...base, kind: "hold", reason: "bare base-form be" };
   {
     const ls = sc.list.find((n) => n.role === "link")?.span;
     const outside = ls ? text.slice(0, ls.start) + text.slice(ls.end) : text;
@@ -1932,7 +2000,15 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     residue: lo.residue ?? [],
     eventId: subjRes.orgWide ? "ORG_WIDE" : eventId,
   };
-  return { ...base, subjectKey, kind: "fact", slots };
+  // REDTEAM26 fix 2: the clause's own words for the lexical correction scan,
+  // with every validated entity and link span blanked (same length), so a
+  // name ("Updated Hall") or a URL ("/now") never reads as a correction word.
+  let markerText = text;
+  for (const n of sc.list) {
+    if (!ENTITY_ROLES.has(n.role) && n.role !== "link") continue;
+    markerText = markerText.slice(0, n.span.start) + " ".repeat(n.span.end - n.span.start) + markerText.slice(n.span.end);
+  }
+  return { ...base, subjectKey, kind: "fact", slots, markerText };
 }
 
 // Two fact siblings correct each other when they assert different values of the
