@@ -425,8 +425,9 @@ export function parseMoney(surface: string): MoneyParse {
 
 // URL normalization: scheme+host compared case-insensitively, the rest exactly.
 // The fragment is kept, so "/watch#room-a" and "/watch#room-b" stay distinct
-// (REDTEAM3 A46); dropping it let two different anchors compare equal. Only a
-// bare trailing slash on the path is normalised away (REDTEAM3 C25).
+// (REDTEAM3 A46); dropping it let two different anchors compare equal.
+// REDTEAM19: a trailing path slash is no longer folded (it was, for REDTEAM3
+// C25): "/team/" and "/team" can route differently (RT19-B10).
 // REDTEAM18: RFC 3986 equivalences on top of the WHATWG parse. A valid percent
 // escape is upper-cased ("%2f" == "%2F"); an escape of an unreserved character
 // (A-Z a-z 0-9 - . _ ~) is decoded ("%7E" == "~"); a reserved one such as
@@ -444,11 +445,21 @@ function canonPercent(s: string): string {
 export function normalizeUrl(u: string): string {
   try {
     const url = new URL(u.trim());
-    let path = canonPercent(url.pathname).replace(/\/$/, "");
+    // REDTEAM19: the path keeps its trailing slash ("/team/" != "/team",
+    // RT19-B10). WHATWG already writes an empty http(s) path as "/".
+    const path = canonPercent(url.pathname);
     let hostname = url.hostname.toLowerCase();
     if (!hostname.startsWith("[") && hostname.endsWith(".")) hostname = hostname.slice(0, -1);
     const host = url.port ? `${hostname}:${url.port}` : hostname;
-    return `${url.protocol.toLowerCase()}//${host}${path}${canonPercent(url.search)}${canonPercent(url.hash)}`;
+    // REDTEAM19: WHATWG returns "" for both an absent and an empty query or
+    // fragment, so a present empty "?" / "#" is read from href and marked
+    // (RT19-B11, B12). The mark holds a space, which no serialized URL can
+    // contain, so it never collides with a real query or fragment.
+    const hashAt = url.href.indexOf("#");
+    const emptyQuery = url.search === "" && (hashAt < 0 ? url.href : url.href.slice(0, hashAt)).endsWith("?");
+    const emptyFragment = url.hash === "" && hashAt >= 0;
+    const marks = `${emptyQuery ? " empty-query" : ""}${emptyFragment ? " empty-fragment" : ""}`;
+    return `${url.protocol.toLowerCase()}//${host}${path}${canonPercent(url.search)}${canonPercent(url.hash)}${marks}`;
   } catch {
     // a plain material location ("Event Page") is case-insensitive (REDTEAM3 C26).
     return u.trim().toLowerCase();

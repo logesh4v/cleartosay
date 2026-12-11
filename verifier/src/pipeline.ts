@@ -236,21 +236,40 @@ export function entityIdentity(surface: string, policy: Policy): EntityIdentity 
 // The alias step of entityIdentity, also called directly with an alias key the
 // report-prefix grammar already selected (parseReportPrefix), so the reporter
 // is looked up once and its own declaration is the one applied (RT17-B).
+// REDTEAM19: a lead determiner is grammar, so its case is folded on both the
+// declared form and the written alias before they are compared ("The Lead
+// Organiser" at a sentence start == "the Lead Organiser" mid-sentence). Every
+// other word keeps its exact case.
+function foldLeadDet(s: string): string {
+  const words = s.split(" ");
+  if (words.length > 1 && ROLE_DETERMINERS.has(words[0].toLowerCase())) words[0] = words[0].toLowerCase();
+  return words.join(" ");
+}
+// REDTEAM19: the one canonical-entity key. A declared common alias and a
+// proper alias written in its declared form both resolve here, so synonyms of
+// one id compare equal whether each is common or proper (RT19-R41-R46). The
+// common/proper metadata only VALIDATES each written alias; an invalid
+// proper-case spelling never reaches this key.
+const canonKey = (base: string) => `${base}|canon|`;
 function aliasIdentity(lookup: string, exact: string, folded: string, policy: Policy): EntityIdentity {
   const ids = Object.hasOwn(policy.aliases, lookup) ? policy.aliases[lookup] : undefined;
   if (ids && ids.length > 1) return { key: `AMBIGUOUS:${lookup}`, base: lookup, folded, ambiguous: true };
   const base = ids && ids.length === 1 ? ids[0] : lookup;
   // declared common noun: the policy, not the verifier, says case is not identity
-  if (ids && policy.caseInsensitive?.includes(lookup)) return { key: `${base}|case:*declared*`, base, folded, ambiguous: false };
+  if (ids && policy.caseInsensitive?.includes(lookup)) return { key: canonKey(base), base, folded, ambiguous: false };
   // an unconfigured ordinary closed common word
   if (!ids && CASE_FOLD_WORDS.has(lookup)) return { key: `${base}|case:*common*`, base, folded, ambiguous: false };
   // REDTEAM18: a proper alias written exactly in its declared canonical form
   // is the canonical entity itself, so declared synonyms ("Community Hub",
   // "Member Centre") of one id compare equal (RT18-R07, R08). Nothing is
   // inferred: no declared form, or any other casing, falls through to exact.
-  const form = ids && Object.hasOwn(policy.properForms ?? {}, lookup) ? policy.properForms![lookup] : undefined;
+  // REDTEAM19: a determiner-led alias is validated against its FULL written
+  // form, determiner included (RT19-R35).
+  const declared = ids && Object.hasOwn(policy.properForms ?? {}, lookup) ? policy.properForms![lookup] : undefined;
+  const form = typeof declared === "string" ? foldLeadDet(declared) : undefined;
+  exact = foldLeadDet(exact);
   if (ids && typeof form === "string" && form.toLowerCase() === lookup && form === exact) {
-    return { key: `${base}|proper-form|`, base, folded, ambiguous: false };
+    return { key: canonKey(base), base, folded, ambiguous: false };
   }
   // a configured alias with no common-noun declaration is a proper name: exact
   // case. The alias key is carried so a case-only mismatch can name it
@@ -403,7 +422,31 @@ function isHttpUrl(s: string): boolean {
 // compared by normalizeUrl's fallback.
 export const URI_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const BAD_PERCENT = /%(?![0-9A-Fa-f]{2})/;
+// REDTEAM19: a surface with no scheme that still names a network destination
+// (scheme-relative "//host", a "www." host, an IPv4 host, an IDN or Punycode
+// host, or a dotted DNS-like host followed by a path, query or fragment) is
+// URL-shaped too. It must carry explicit http:// or https://, so it HOLDs
+// "url form" and never becomes a material location (RT19-A01-A07). Any token
+// of the surface counts ("the page at www.x.example"). Only a phrase with no
+// such token ("Event Page") is a material location.
+const DNS_LABEL = "[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?";
+const NETWORK_TOKEN = new RegExp([
+  "^//",                                            // scheme-relative
+  "^[a-z][a-z0-9+.-]*://",                          // a URL inside a longer phrase
+  `^(?:${DNS_LABEL}\\.)+\\p{L}{2,}\\.?$`,              // a bare DNS host ("clear.example")
+  "^www\\.",                                        // www. host
+  "^\\d{1,3}(?:\\.\\d{1,3}){3}(?:[:/?#]|$)",          // IPv4 host
+  `^(?:${DNS_LABEL}\\.)*xn--`,                       // Punycode label
+  `^(?:${DNS_LABEL}\\.)+${DNS_LABEL}\\.?(?::\\d+)?[/?#]`, // DNS host + path/query/fragment
+].join("|"), "iu");
+// an IDN host: a dotted DNS-like token with a non-ASCII letter in it
+const IDN_TOKEN = new RegExp(`^(?:${DNS_LABEL}\\.)+${DNS_LABEL}\\.?(?:[:/?#]|$)`, "u");
+export function networkShaped(link: string): boolean {
+  return link.split(/\s+/).filter(Boolean).some((t) =>
+    NETWORK_TOKEN.test(t) || (IDN_TOKEN.test(t) && /[^\x00-\x7f]/.test(t.split(/[:/?#]/)[0])));
+}
 function linkReason(link: string): string | null {
+  if (!URI_SCHEME.test(link) && networkShaped(link)) return "url form";
   if (!URI_SCHEME.test(link)) return null;
   let url: URL;
   try { url = new URL(link); } catch { return "url form"; }
@@ -872,8 +915,9 @@ export interface ForceExclusion { kind: ExclusionKind; start: number; end: numbe
 // REDTEAM17: the parse result carries the reporter's resolved identity, taken
 // from the exact alias (or closed reporter noun) the grammar selected, so
 // attribution never runs a second alias lookup (RT17-B, RT17-R).
-// `det` is the determiner OUTSIDE the reporter identity: the closed-noun
-// determiner, or "" when the selected alias already includes it (REDTEAM18).
+// `det` is the determiner OUTSIDE the reporter identity. Since REDTEAM19 it is
+// always "": a determiner-led alias already includes its determiner, and for a
+// closed reporter noun the determiner is grammar (RT19-R37, R38).
 export interface ReportParse { det: string; reporter: EntityIdentity; tail: string; }
 export function parseReportPrefix(text: string, thatIdx: number, policy: Policy): ReportParse | null {
   const raw = text.slice(0, thatIdx);
@@ -888,7 +932,10 @@ export function parseReportPrefix(text: string, thatIdx: number, policy: Policy)
   let det = w[0];
   const sing = Object.keys(REPORTER_NOUNS).find((k) => k === w[1]);
   const plur = Object.keys(REPORTER_NOUNS).find((k) => REPORTER_NOUNS[k] === w[1]);
-  if (sing || plur) { plural = !sing; i = 2; reporter = entityIdentity(exact[1], policy); } else {
+  // REDTEAM19: for a closed reporter role the determiner (the/our/this) is
+  // grammar, not identity, so it is not kept in the compared reporter
+  // (RT19-R37, R38). The role noun and its number are the identity.
+  if (sing || plur) { plural = !sing; i = 2; reporter = entityIdentity(exact[1], policy); det = ""; } else {
     let best = 0;
     for (let k = 2; k < w.length; k++) if (Object.prototype.hasOwnProperty.call(policy.aliases, w.slice(0, k).join(" "))) best = k;
     if (best === 0) return null;
@@ -897,7 +944,9 @@ export function parseReportPrefix(text: string, thatIdx: number, policy: Policy)
     // the selected determiner-led alias key is the identity; the determiner is
     // grammar, the rest keeps its exact case unless THIS alias is declared common
     const key = w.slice(0, best).join(" ");
-    reporter = aliasIdentity(key, exact.slice(1, best).join(" "), key, policy);
+    // REDTEAM19: the declared form is validated against the FULL written alias,
+    // determiner included (RT19-R35)
+    reporter = aliasIdentity(key, exact.slice(0, best).join(" "), key, policy);
     // REDTEAM18: the determiner is part of the selected alias, so the resolved
     // identity already covers it; it is not kept a second time (RT18-R09-R12)
     det = "";
