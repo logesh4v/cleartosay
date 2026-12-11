@@ -215,6 +215,25 @@ function retireSuperseded(facts: SourceFact[]): void {
   }
 }
 
+// Case-blind copy of an identity string: every undeclared-alias key loses its
+// exact surface. Used ONLY to explain a HOLD (matchClaim), never to match.
+// the exact surface is closed by "|" (pipeline.ts aliasIdentity), so nothing
+// after it (an attribution verb) is ever blinded
+const PROPER_KEY = /\|proper:([^|]*)\|case:[^|]*\|/g;
+const caseBlind = (v: string | null | undefined) => v == null ? v : v.replace(PROPER_KEY, "|proper:$1|case:~|");
+function undeclaredAliasCase(d: Slots, usable: SourceFact[]): { alias: string; sourceId: string } | null {
+  const blind = (x: Slots): Slots => ({ ...x, subject: caseBlind(x.subject)!, object: caseBlind(x.object) ?? null,
+    recipient: caseBlind(x.recipient) ?? null, context: (x.context ?? []).map((c) => caseBlind(c)!) });
+  const bd = blind(d);
+  for (const f of usable) {
+    if (f.slots.relation !== d.relation || caseBlind(f.slots.subject) !== bd.subject || diffSlots(bd, blind(f.slots)).length) continue;
+    const src = JSON.stringify(f.slots);
+    const aliases = [...JSON.stringify(d).matchAll(PROPER_KEY)].filter((m) => !src.includes(m[0])).map((m) => m[1]);
+    if (aliases.length) return { alias: [...new Set(aliases)].sort().join(", "), sourceId: f.sourceId };
+  }
+  return null;
+}
+
 function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean, isDisjunct = false): { verdict: "CLEAR" | "HOLD"; reason?: string; differing?: string[]; nearest?: string } {
   // a cancelled event blocks any scheduled (date/venue/time) claim about it
   if (scheduled(d.relation)) {
@@ -268,6 +287,11 @@ function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean, isDisju
     const diff = diffSlots(d, f.slots);
     if (!nearest || diff.length < best.length) { nearest = f; best = diff; }
   }
+  // REDTEAM17 ruling: name a HOLD caused only by the case of an undeclared
+  // (proper) alias, so the admin knows to declare it. Diagnostic only: the
+  // verdict is already HOLD and stays HOLD.
+  const uc = undeclaredAliasCase(d, usable);
+  if (uc) return { verdict: "HOLD", reason: `undeclared alias case: ${uc.alias}`, differing: ["subject"], nearest: uc.sourceId };
   if (nearest && best.length === 1) return { verdict: "HOLD", reason: `slot ${best[0]}`, differing: best, nearest: nearest.sourceId };
   return { verdict: "HOLD", reason: "no approved fact", differing: best, nearest: nearest?.sourceId };
 }

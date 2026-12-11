@@ -69,10 +69,6 @@ export interface ExtractedClause {
   // sentence is quoted or interrogative, so the clause HOLDs. Any value an
   // extractor sends is discarded and re-derived.
   rawHold?: "quotation" | "question";
-  // Set ONLY by bindProvenance: the clause follows a source "Heading:" in its
-  // sentence, so a lower-case first word is normal writing (REDTEAM16). Any
-  // extractor value is overwritten.
-  headed?: boolean;
 }
 
 export interface Extraction {
