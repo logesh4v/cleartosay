@@ -206,13 +206,35 @@ function rawHeadings(raw: string): string[] {
 // with an older one for the same subject+relation retires the older, so a
 // correction, reschedule or "no longer" cannot vanish and leave the stale fact
 // backing a CLEAR (REDTEAM A42, A44, A46, A47).
+// REDTEAM23 invariant 2: a MARKED newer fact restates the value, so any
+// difference in the typed value (exact number, range bounds, comparator or
+// unit) of the same subject, relation, context and event retires the older
+// fact, even when the two intervals overlap ("EUR 20-30" corrected to
+// "EUR 25-35"). Used only for marked retirement; the unmarked
+// interval-compatibility rule (slotsConflict) is unchanged. Durations compare
+// on their base unit, so "90 minutes" -> "1.5 hours" is not a new value.
+function correctedValue(older: Slots, newer: Slots): boolean {
+  if (older.subject !== newer.subject || older.eventId !== newer.eventId || older.relation !== newer.relation) return false;
+  if (!setEq(older.context, newer.context)) return false;
+  if (older.number == null && newer.number == null) return false;
+  const oSec = durationSeconds(older), nSec = durationSeconds(newer);
+  if (oSec !== null && nSec !== null) {
+    if (oSec !== nSec) return true;
+  } else {
+    if ((older.number ?? null) !== (newer.number ?? null)) return true;
+    if ((older.unit ?? null) !== (newer.unit ?? null)) return true;
+  }
+  if ((older.numberHigh ?? null) !== (newer.numberHigh ?? null)) return true;
+  return (older.comparator ?? "EQ") !== (newer.comparator ?? "EQ");
+}
+
 function retireSuperseded(facts: SourceFact[]): void {
   for (const older of facts) {
     if (older.retired) continue;
     for (const newer of facts) {
       if (newer === older || newer.unreduced || !newer.marked) continue;
       if (instant(newer.approvedAt) <= instant(older.approvedAt)) continue;
-      if (slotsConflict(older.slots, newer.slots)) { older.retired = true; break; }
+      if (slotsConflict(older.slots, newer.slots) || correctedValue(older.slots, newer.slots)) { older.retired = true; break; }
     }
   }
 }

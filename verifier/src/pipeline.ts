@@ -810,6 +810,31 @@ function statusDeclarative(sc: SpanCheck, roles: CheckedRoles): boolean {
   return !resolveRelation(roles.status ?? "");
 }
 
+// REDTEAM23 invariant 1: an explicit noun followed ONLY by vocative
+// punctuation and then a base-form relation verb is an address plus a command
+// ("Entry, be free.", "Hall A, hold 80 seats."), whatever the relation. It
+// HOLDs in drafts; the same clause in a source is unreduced and backs nothing.
+// Base form is read from the relation table itself: "be"/"have", or a verb
+// whose third-person form (+s/+es) is also listed ("hold" -> "holds"). A
+// finite verb ("Hall A holds"), words in the gap (a condition, an apposition)
+// or no gap punctuation keep the existing declarative grammar.
+const VOCATIVE_GAP = /^\s*[,:;\-\u2013\u2014]\s*$/;
+const RELATION_FORMS: ReadonlySet<string> = new Set(RELATIONS.flatMap((r) => [...r.synonyms, ...(r.converseSynonyms ?? [])]));
+function baseFormVerb(verb: string): boolean {
+  const v = verb.trim().toLowerCase();
+  const first = v.split(/\s+/)[0] ?? "";
+  if (first === "be" || first === "have") return true;
+  return [v, first].some((w) => !!w && (RELATION_FORMS.has(w + "s") || RELATION_FORMS.has(w + "es")));
+}
+function vocativeCommand(text: string, sc: SpanCheck): boolean {
+  const subject = sc.list.find((n) => n.role === "subject")?.span;
+  const verb = sc.list.find((n) => n.role === "relationVerb")?.span;
+  if (!subject || !verb || subject.end > verb.start) return false;
+  if (!VOCATIVE_GAP.test(text.slice(subject.end, verb.start))) return false;
+  return baseFormVerb(text.slice(verb.start, verb.end));
+}
+
+
 // Frame order read from span offsets (spec 5.2 step 1). A model that swaps
 // subject/object dies here.
 function frameOrderOk(frame: string | undefined, text: string, sc: SpanCheck): boolean {
@@ -1537,6 +1562,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (exclusions.some((x) => x.force === "unparsed")) return { ...base, kind: "hold", reason: "unparsed range" };
   if (invertedAux(text, sc, c.frame, exclusions)) return { ...base, kind: "hold", reason: "question" };
   if (!statusDeclarative(sc, roles)) return { ...base, kind: "hold", reason: "imperative" };
+  if (vocativeCommand(text, sc)) return { ...base, kind: "hold", reason: "vocative command" };
 
   // subject (an implied subject is THIS_EVENT and nothing else)
   let subjRes: SubjectRes = { canonical: "THIS_EVENT" };
@@ -1550,7 +1576,13 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   let relationId = "STATUS";
   let converse = false;
   const relVerb = roles.relationVerb ?? (roles.status ? "is" : roles.link ? "link" : "");
-  if (roles.relationVerb) {
+  if (sc.implied && (c.frame === "F4" || c.frame === "F12") && roles.date && !roles.object
+    && /^(at|on)$/i.test(roles.relationVerb?.trim() ?? "")) {
+    // REDTEAM23 invariant 4: inside the date fragment grammar, "at"/"on"
+    // introducing a date/time span is ON_DATE ("At 9 AM UTC."); "at" with a
+    // place object (F5) still resolves to LOCATED_AT below.
+    relationId = "ON_DATE";
+  } else if (roles.relationVerb) {
     const r = resolveRelation(roles.relationVerb);
     if (!r) return { ...base, subjectKey, kind: "hold", reason: "sentence shape not supported" };
     relationId = r.id;
