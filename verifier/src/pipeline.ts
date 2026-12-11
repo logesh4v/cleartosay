@@ -34,6 +34,13 @@ export interface Policy {
   // The only way two differently-cased surfaces share an identity; nothing is
   // inferred from lower-casing. A key not present in `aliases` is ignored.
   caseInsensitive?: string[];
+  // REDTEAM18: alias key -> the one canonical written form of that PROPER
+  // alias ("community hub" => "Community Hub"), declared by the admin. Two
+  // configured aliases of the same single canonical entity compare as that
+  // entity only when each is written exactly in its declared form. An alias
+  // with no declared form (or written any other way) keeps the exact
+  // per-alias identity. A form whose lower case is not its key is ignored.
+  properForms?: Record<string, string>;
 }
 
 // Subordinators that introduce a compared condition rather than a hard HOLD.
@@ -237,6 +244,14 @@ function aliasIdentity(lookup: string, exact: string, folded: string, policy: Po
   if (ids && policy.caseInsensitive?.includes(lookup)) return { key: `${base}|case:*declared*`, base, folded, ambiguous: false };
   // an unconfigured ordinary closed common word
   if (!ids && CASE_FOLD_WORDS.has(lookup)) return { key: `${base}|case:*common*`, base, folded, ambiguous: false };
+  // REDTEAM18: a proper alias written exactly in its declared canonical form
+  // is the canonical entity itself, so declared synonyms ("Community Hub",
+  // "Member Centre") of one id compare equal (RT18-R07, R08). Nothing is
+  // inferred: no declared form, or any other casing, falls through to exact.
+  const form = ids && Object.hasOwn(policy.properForms ?? {}, lookup) ? policy.properForms![lookup] : undefined;
+  if (ids && typeof form === "string" && form.toLowerCase() === lookup && form === exact) {
+    return { key: `${base}|proper-form|`, base, folded, ambiguous: false };
+  }
   // a configured alias with no common-noun declaration is a proper name: exact
   // case. The alias key is carried so a case-only mismatch can name it
   // (verify.ts undeclaredAliasCase) without ever changing the verdict.
@@ -379,14 +394,22 @@ function isHttpUrl(s: string): boolean {
   if (!/^https?:\/\/[^\s]+$/i.test(s) || /[\uff03\ufe5f]/u.test(s)) return false;
   try { const u = new URL(s); return (u.protocol === "http:" || u.protocol === "https:") && !!u.host; } catch { return false; }
 }
-// REDTEAM17: why a LINK role may not be compared, or null. A surface the URL
-// parser rejects is a plain material location ("Event Page") and is compared
-// by normalizeUrl's fallback.
+// REDTEAM17: why a LINK role may not be compared, or null.
+// REDTEAM18: a link is either a strictly valid URL or HOLD. Any surface that
+// begins with a URI scheme ("https:", "ftp:", "x:") is URL-shaped: if the URL
+// parser rejects it, or any "%" is not followed by two hex digits, it HOLDs
+// "url form" and never falls back to a material location (RT18-C01-C12).
+// Only a surface that is not URL-shaped ("Event Page") is a material location
+// compared by normalizeUrl's fallback.
+export const URI_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+const BAD_PERCENT = /%(?![0-9A-Fa-f]{2})/;
 function linkReason(link: string): string | null {
+  if (!URI_SCHEME.test(link)) return null;
   let url: URL;
-  try { url = new URL(link); } catch { return null; }
+  try { url = new URL(link); } catch { return "url form"; }
   if (url.protocol !== "http:" && url.protocol !== "https:") return "url scheme";
   if (!/^https?:\/\/[^/\\]/i.test(link) || link.includes("\\")) return "url form";
+  if (BAD_PERCENT.test(link)) return "url form";
   // an empty userinfo ("https://@host") parses to an empty username (RT16-E04)
   if (url.username !== "" || url.password !== "" || /^https?:\/\/[^/?#]*@/i.test(link)) return "url userinfo";
   return null;
@@ -849,6 +872,8 @@ export interface ForceExclusion { kind: ExclusionKind; start: number; end: numbe
 // REDTEAM17: the parse result carries the reporter's resolved identity, taken
 // from the exact alias (or closed reporter noun) the grammar selected, so
 // attribution never runs a second alias lookup (RT17-B, RT17-R).
+// `det` is the determiner OUTSIDE the reporter identity: the closed-noun
+// determiner, or "" when the selected alias already includes it (REDTEAM18).
 export interface ReportParse { det: string; reporter: EntityIdentity; tail: string; }
 export function parseReportPrefix(text: string, thatIdx: number, policy: Policy): ReportParse | null {
   const raw = text.slice(0, thatIdx);
@@ -860,6 +885,7 @@ export function parseReportPrefix(text: string, thatIdx: number, policy: Policy)
   let i = 1;
   let plural: boolean | null = null;
   let reporter: EntityIdentity;
+  let det = w[0];
   const sing = Object.keys(REPORTER_NOUNS).find((k) => k === w[1]);
   const plur = Object.keys(REPORTER_NOUNS).find((k) => REPORTER_NOUNS[k] === w[1]);
   if (sing || plur) { plural = !sing; i = 2; reporter = entityIdentity(exact[1], policy); } else {
@@ -872,6 +898,9 @@ export function parseReportPrefix(text: string, thatIdx: number, policy: Policy)
     // grammar, the rest keeps its exact case unless THIS alias is declared common
     const key = w.slice(0, best).join(" ");
     reporter = aliasIdentity(key, exact.slice(1, best).join(" "), key, policy);
+    // REDTEAM18: the determiner is part of the selected alias, so the resolved
+    // identity already covers it; it is not kept a second time (RT18-R09-R12)
+    det = "";
   }
   const reporterEnd = i;
   let aux: string | null = null;
@@ -890,7 +919,7 @@ export function parseReportPrefix(text: string, thatIdx: number, policy: Policy)
     : forms.has("s") ? !plural
     : forms.has("base") ? plural
     : false;
-  return ok ? { det: w[0], reporter, tail: w.slice(reporterEnd).join(" ") } : null;
+  return ok ? { det, reporter, tail: w.slice(reporterEnd).join(" ") } : null;
 }
 
 // REDTEAM11: the compared attribution claim of an accepted report prefix whose
@@ -919,7 +948,11 @@ export function reportAttribution(parse: ReportParse | null): { attribution: str
   const verb = parse.tail.split(" ").pop() ?? "";
   if (!COMMUNICATION_VERB_FORMS[verb]) return { attribution: null, ambiguous: false };
   if (parse.reporter.ambiguous) return { attribution: null, ambiguous: true };
-  return { attribution: `attributed: ${parse.det} ${parse.reporter.key} ${parse.tail}`, ambiguous: false };
+  // REDTEAM18: resolved reporter identity plus the communication tail. `det`
+  // is set only for a closed reporter noun ("the organiser"), whose identity
+  // does not contain it; a determiner-led alias already resolved it.
+  const who = parse.det ? `${parse.det} ${parse.reporter.key}` : parse.reporter.key;
+  return { attribution: `attributed: ${who} ${parse.tail}`, ambiguous: false };
 }
 
 // REDTEAM9 invariant 1, REDTEAM10 allowlist: a report prefix is its own
@@ -1100,6 +1133,29 @@ function conditionRange(text: string, start: number, list: readonly { role: stri
   const subj = boundSubject(text, start, list);
   if (parseConditionRange(text, bounded, subj) || !parseConditionRange(text, whole, subj)) return bounded;
   return whole;
+}
+
+// REDTEAM18: the and/or connectors of a topic list, read by POSITION. Every
+// role span, the report prefix [0, prefixEnd) and the condition range are
+// blanked; an and/or left in the gap between two adjacent topic spans is a
+// list connector. One left anywhere else cannot be placed and sets `hold`.
+function listConnectors(text: string, list: readonly NamedSpan[], prefixEnd: number, cond: { start: number; end: number } | null): { and: boolean; or: boolean; hold: boolean } {
+  const blank = text.split(""); // UTF-16 units, the unit spans are measured in
+  const mask = (s: number, e: number) => { for (let i = Math.max(0, s); i < Math.min(e, blank.length); i++) blank[i] = " "; };
+  for (const n of list) mask(n.span.start, n.span.end);
+  mask(0, prefixEnd);
+  if (cond) mask(cond.start, cond.end);
+  const uncovered = blank.join("");
+  const topics = list.filter((n) => n.role === "topics").map((n) => n.span).sort((a, b) => a.start - b.start);
+  const out = { and: false, or: false, hold: false };
+  for (const m of uncovered.matchAll(/(?<![\p{L}\p{N}])(and|or)(?![\p{L}\p{N}])/giu)) {
+    const at = m.index!;
+    const inGap = topics.some((sp, i) => i > 0 && at >= topics[i - 1].end && at + m[0].length <= sp.start);
+    if (!inGap) out.hold = true;
+    else if (m[1].toLowerCase() === "or") out.or = true;
+    else out.and = true;
+  }
+  return out;
 }
 
 // Every exclusion candidate of one clause, each with its own classified force.
@@ -1373,7 +1429,6 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (!frameOrderOk(c.frame, text, sc)) return { ...base, subjectKey, kind: "hold", reason: "slot subject" };
 
   const consumedCues: string[] = [];
-  const lowText = text.toLowerCase();
 
   // consume the report-frame prefix and any condition phrase so they are not leftovers
   if (reportHandled) consumedCues.push(text.slice(0, rf.prefixEnd));
@@ -1551,8 +1606,14 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (relationId === "TOPIC" && roles.topics) {
     // REDTEAM17: a flat item set has no grouping, so a clause mixing "and" and
     // "or" cannot be typed and HOLDs (RT17-E03, E04)
-    if (/\bor\b/.test(lowText) && /\band\b/.test(lowText)) return { ...base, subjectKey, kind: "hold", reason: "mixed and/or" };
-    const op = /\bor\b/.test(lowText) ? "OR" : "AND";
+    // REDTEAM18: list connectors are read only from UNCOVERED text between
+    // adjacent topic spans. Words inside a topic alias ("Research and
+    // Development"), the subject, a report prefix or a condition are not
+    // connectors (RT18-R23-R26). An and/or in uncovered text outside those
+    // gaps is not a list connector the grammar can place, so it fails closed.
+    const lc = listConnectors(text, sc.list, reportHandled ? rf.prefixEnd : 0, condRange);
+    if (lc.hold || (lc.or && lc.and)) return { ...base, subjectKey, kind: "hold", reason: "mixed and/or" };
+    const op = lc.or ? "OR" : "AND";
     const items = roles.topics.map((t) => entityIdentity(t, policy));
     if (items.some((x) => x.ambiguous)) return { ...base, subjectKey, kind: "hold", reason: "ambiguous alias" };
     object = op + ":" + items.map((x) => x.key).sort().join("|");

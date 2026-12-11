@@ -427,11 +427,28 @@ export function parseMoney(surface: string): MoneyParse {
 // The fragment is kept, so "/watch#room-a" and "/watch#room-b" stay distinct
 // (REDTEAM3 A46); dropping it let two different anchors compare equal. Only a
 // bare trailing slash on the path is normalised away (REDTEAM3 C25).
+// REDTEAM18: RFC 3986 equivalences on top of the WHATWG parse. A valid percent
+// escape is upper-cased ("%2f" == "%2F"); an escape of an unreserved character
+// (A-Z a-z 0-9 - . _ ~) is decoded ("%7E" == "~"); a reserved one such as
+// "%2F" is never decoded, so "/a%2Fb" != "/a/b". The same rule applies to path,
+// query and fragment. A terminal root dot on a DNS host is dropped
+// ("example.org." == "example.org"). Malformed escapes never get here: the
+// pipeline's linkReason HOLDs them first.
+const UNRESERVED_CH = /^[A-Za-z0-9\-._~]$/;
+function canonPercent(s: string): string {
+  return s.replace(/%([0-9A-Fa-f]{2})/g, (_m, h: string) => {
+    const ch = String.fromCharCode(parseInt(h, 16));
+    return UNRESERVED_CH.test(ch) ? ch : `%${h.toUpperCase()}`;
+  });
+}
 export function normalizeUrl(u: string): string {
   try {
     const url = new URL(u.trim());
-    let path = url.pathname.replace(/\/$/, "");
-    return `${url.protocol.toLowerCase()}//${url.host.toLowerCase()}${path}${url.search}${url.hash}`;
+    let path = canonPercent(url.pathname).replace(/\/$/, "");
+    let hostname = url.hostname.toLowerCase();
+    if (!hostname.startsWith("[") && hostname.endsWith(".")) hostname = hostname.slice(0, -1);
+    const host = url.port ? `${hostname}:${url.port}` : hostname;
+    return `${url.protocol.toLowerCase()}//${host}${path}${canonPercent(url.search)}${canonPercent(url.hash)}`;
   } catch {
     // a plain material location ("Event Page") is case-insensitive (REDTEAM3 C26).
     return u.trim().toLowerCase();
