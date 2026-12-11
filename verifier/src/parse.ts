@@ -295,7 +295,10 @@ export function parseDate(surface: string, order: DateOrder = "DMY"): DateParse 
     }
   }
 
-  // weekday word
+  // weekday word. REDTEAM16: count every weekday token before any is consumed;
+  // more than one is a contradictory or unparseable surface (RT16-F01-F06).
+  const weekdayCount = Object.keys(WEEKDAYS).reduce((n, w) => n + (rest.match(new RegExp(`\\b${w}\\b`, "g"))?.length ?? 0), 0);
+  if (weekdayCount > 1) return { ...none, invalid: true };
   for (const [w, n] of Object.entries(WEEKDAYS)) {
     if (strike(new RegExp(`\\b${w}\\b`))) { statedWeekday = n; d.weekday = n; }
   }

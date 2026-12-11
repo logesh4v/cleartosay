@@ -29,6 +29,11 @@ export interface Policy {
   // eventId -> exact approved hashtag bodies (no "#"), set by the admin.
   // Absent or empty => every hashtag HOLDs (REDTEAM7 invariant 1).
   hashtags?: Record<string, string[]>;
+  // REDTEAM16: alias keys (lower case, as in `aliases`) whose case variants the
+  // admin DECLARES to be one entity ("github" => GitHub == Github == github).
+  // The only way two differently-cased surfaces share an identity; nothing is
+  // inferred from lower-casing. A key not present in `aliases` is ignored.
+  caseInsensitive?: string[];
 }
 
 // Subordinators that introduce a compared condition rather than a hard HOLD.
@@ -168,7 +173,7 @@ interface SubjectRes {
   ambiguous?: boolean;
   unknown?: boolean;
 }
-function resolveSubject(raw: string, policy: Policy, atClauseStart: boolean): SubjectRes {
+function resolveSubject(raw: string, policy: Policy, atClauseStart: ClausePosition): SubjectRes {
   // lower-cased here ONLY to classify pronoun / generic-event shapes; the
   // subject's identity comes from entityIdentity below.
   let s = raw.trim().toLowerCase();
@@ -180,7 +185,10 @@ function resolveSubject(raw: string, policy: Policy, atClauseStart: boolean): Su
   const ent = entityIdentity(raw, atClauseStart, policy);
   // REDTEAM15: the generic-event shape is read from the case-preserving folded
   // surface, so "The Workshop" (a name) is not "the workshop" (this event).
-  if (GENERIC_EVENT_NOUNS.some((g) => ent.folded === g || ent.folded.includes(g))) return { canonical: "THIS_EVENT" };
+  // REDTEAM16: an EXACT closed shape only. A longer surface that merely
+  // contains a generic noun ("workshop alpha", "the conference red") resolves
+  // through its own policy identity and never becomes THIS_EVENT (RT16-D01-D08).
+  if (GENERIC_EVENT_NOUNS.includes(ent.folded)) return { canonical: "THIS_EVENT" };
   if (ent.ambiguous) return { ambiguous: true };
   return { canonical: ent.key, orgWide: policy.orgWide.includes(ent.base) };
 }
@@ -208,12 +216,41 @@ function resolveSubject(raw: string, policy: Policy, atClauseStart: boolean): Su
 // ---------------------------------------------------------------------------
 // `folded` is the whole surface after that one fold (determiner kept), for
 // shape checks that must stay case-aware (the generic-event subject).
+// REDTEAM16 invariant: identity is NEVER inferred from case-folding. The key
+// is the exact case-preserving surface; it is also the lifecycle scope
+// (candidate, conflict, cancellation, retirement, taint - verify.ts) and the
+// reporter identity of an attribution (reportAttribution). Two case variants
+// share an identity only when the policy declares the alias case-insensitive
+// (Policy.caseInsensitive). The one remaining fold is the clause-initial
+// capital of a closed CASE_FOLD_WORDS word, and only when that word is not the
+// first word of any configured alias: a policy that names "Entry" as an entity
+// keeps "Entry" != "entry" (RT16-A01-A12).
 export interface EntityIdentity { key: string; base: string; folded: string; ambiguous: boolean; }
-export function entityIdentity(surface: string, atClauseStart: boolean, policy: Policy): EntityIdentity {
+// true = sentence start (connector-less first clause); "continuation" = a clause
+// joined by a connector (";", ":", "and" ...), where either case is normal
+// writing; "embedded" = the clause start after an accepted report prefix.
+export type ClausePosition = boolean | "embedded" | "continuation";
+export function entityIdentity(surface: string, atClauseStart: ClausePosition, policy: Policy): EntityIdentity {
   const words = surface.trim().split(/\s+/).filter(Boolean);
   const first = words[0] ?? "";
   const low0 = first.toLowerCase();
-  if (atClauseStart && CASE_FOLD_WORDS.has(low0) && first === low0.charAt(0).toUpperCase() + low0.slice(1)) words[0] = low0;
+  const capital = first === low0.charAt(0).toUpperCase() + low0.slice(1) && first !== low0;
+  // marks a non-orthographic clause-initial spelling, so it stays its own identity
+  let initialMark = "";
+  if (ROLE_DETERMINERS.has(low0)) {
+    // a determiner is typed by nounRole, never identity: it folds at any clause start
+    if (atClauseStart && capital) words[0] = low0;
+  } else if (atClauseStart && CASE_FOLD_WORDS.has(low0)) {
+    // REDTEAM16: only the ORTHOGRAPHIC spelling for the position folds. At a
+    // sentence start that is the capital ("Entry" -> "entry"); a lower-case
+    // sentence-initial "entry" is not normal writing and keeps a distinct
+    // identity (RT16-A01, A05). After a report prefix ("... that entry") the
+    // orthographic spelling is lower case, so a capital there is exact case
+    // and never folds (RT16-A09). Every other word, and every word outside
+    // the clause start, keeps its exact case.
+    if ((atClauseStart === true || atClauseStart === "continuation") && capital) words[0] = low0;
+    else if (atClauseStart === true && first === low0) initialMark = "|initial-lower";
+  }
   const folded = words.join(" ");
   if (words.length > 1 && ROLE_DETERMINERS.has(words[0])) words.shift();
   const surfaceId = words.join(" ");
@@ -221,17 +258,9 @@ export function entityIdentity(surface: string, atClauseStart: boolean, policy: 
   const ids = Object.hasOwn(policy.aliases, lookup) ? policy.aliases[lookup] : undefined;
   if (ids && ids.length > 1) return { key: `AMBIGUOUS:${lookup}`, base: lookup, folded, ambiguous: true };
   const base = ids && ids.length === 1 ? ids[0] : lookup;
-  return { key: `${base}|case:${surfaceId}`, base, folded, ambiguous: false };
-}
-// The folded candidate key of an entityIdentity key (the part before
-// "|case:"). It may only WIDEN a scope that can HOLD or retire: lifecycle
-// retirement, conflict, cancellation, containment and taint (verify.ts). It is
-// never used to decide that a source supports a draft; support compares the
-// full exact-case key. Without this, a lower-case correction ("Updated: entry
-// is free only for students") would stop retiring "Entry is free" (RT2-A60).
-export function entityScope(key: string): string {
-  const at = key.indexOf("|case:");
-  return at < 0 ? key : key.slice(0, at);
+  // declared equivalence: the policy, not the verifier, says case is not identity
+  if (ids && policy.caseInsensitive?.includes(lookup)) return { key: `${base}|case:*declared*`, base, folded, ambiguous: false };
+  return { key: `${base}|case:${surfaceId}${initialMark}`, base, folded, ambiguous: false };
 }
 
 // REDTEAM5 invariant 3: every "only" occurrence is located by position and
@@ -487,6 +516,7 @@ export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "sou
     if (!edge) g = lexGap(raw, prevEnd, start, false, tags);
     if (!g.ok) return fail("provenance");
     let connector: ExtractedClause["connector"] = null;
+    let headed = false;
     if (edge) {
       // words before the last terminator belong to no clause
       const lastTerm = g.terminators.length ? g.terminators[g.terminators.length - 1] : -1;
@@ -504,6 +534,7 @@ export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "sou
         const h = HEADING.exec(gap.slice(lastTerm + 1));
         if (!h || side !== "source") return fail("provenance");
         headings.push(h[1].toLowerCase());
+        headed = true;
       }
     } else {
       const words = wordsIn(gap, g, 0, gap.length);
@@ -519,7 +550,7 @@ export function bindProvenance(ex: Extraction, raw: string, side: "draft" | "sou
     // a coordinator inside the clause text at its start is the same connector
     const lead = (c!.text.trimStart().match(/^[A-Za-z]+/) ?? [""])[0].toLowerCase();
     if (connector === null && !first && CONNECTOR_WORDS.has(lead)) connector = lead as ExtractedClause["connector"];
-    out.push({ ...c!, sentenceId: `raw-s${sentence}`, connector });
+    out.push({ ...c!, sentenceId: `raw-s${sentence}`, connector, headed });
     outSentence.push(sentence);
     prevEnd = c!.end!;
   }
@@ -864,10 +895,32 @@ export function parseReportPrefix(text: string, thatIdx: number, policy: Policy)
 // null. "The email wrote that entry is free" types as the fact plus context
 // "attributed: the email wrote", so it backs or is backed only by the same
 // attribution, never by or as the bare fact.
-export function reportAttribution(text: string, thatIdx: number): string | null {
-  const prefix = text.slice(0, thatIdx).trim().toLowerCase();
-  const verb = prefix.split(" ").pop() ?? "";
-  return COMMUNICATION_VERB_FORMS[verb] ? `attributed: ${prefix}` : null;
+// REDTEAM16: a compared context / condition phrase keeps exact case. Only its
+// lead word, when it is one closed preposition or subordinator, folds (it is
+// grammar, never a name); every other word is identity and is not lower-cased.
+const CONTEXT_LEADS = new Set(["for", "when", "who", "which", "during", "at", "in", "on", "with", "before", "after", "until", "from", "by", "except"]);
+function contextItem(surface: string): string {
+  const words = surface.trim().split(/\s+/).filter(Boolean);
+  if (words.length && CONTEXT_LEADS.has(words[0].toLowerCase())) words[0] = words[0].toLowerCase();
+  return words.join(" ");
+}
+
+// REDTEAM16: attribution is typed, not a lower-cased prefix string. The prefix
+// is DET REPORTER [AUX] [ADV] VERB (parseReportPrefix accepted it): DET, AUX,
+// ADV and VERB are closed function words and fold; the REPORTER noun phrase
+// gets its identity from entityIdentity (exact case), so "The GitHub wrote"
+// != "The github wrote" (RT16-C01-C08). An ambiguous reporter alias HOLDs.
+export function reportAttribution(text: string, thatIdx: number, policy: Policy): { attribution: string | null; ambiguous: boolean } {
+  const words = text.slice(0, thatIdx).trim().split(" ");
+  const low = (w: string) => w.toLowerCase();
+  if (!COMMUNICATION_VERB_FORMS[low(words[words.length - 1] ?? "")]) return { attribution: null, ambiguous: false };
+  let end = words.length - 1;
+  if (end > 1 && REPORT_ADVERBS.has(low(words[end - 1]))) end--;
+  if (end > 1 && ["has", "have", "had", "did"].includes(low(words[end - 1]))) end--;
+  const reporter = entityIdentity(words.slice(1, end).join(" "), false, policy);
+  if (reporter.ambiguous) return { attribution: null, ambiguous: true };
+  const tail = words.slice(end).map(low).join(" ");
+  return { attribution: `attributed: ${low(words[0])} ${reporter.key} ${tail}`, ambiguous: false };
 }
 
 // REDTEAM9 invariant 1, REDTEAM10 allowlist: a report prefix is its own
@@ -1276,7 +1329,9 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   // a clause start is the text start or the start of the embedded clause
   // after an accepted report prefix (foldAt)
   const clauseStart = text.length - text.trimStart().length;
-  const atClauseStart = (pos?: number) => pos !== undefined && (pos === clauseStart || pos === foldAt);
+  // REDTEAM16: the sentence start (true) and the embedded clause start after a
+  // report prefix ("embedded") have different orthographic case (entityIdentity)
+  const atClauseStart = (pos?: number): ClausePosition => pos === undefined ? false : pos === clauseStart ? (c.connector || c.headed === true ? "continuation" : true) : pos === foldAt ? "embedded" : false;
   if (roles.subject) subjRes = resolveSubject(roles.subject, policy, atClauseStart(sc.list.find((n) => n.role === "subject")?.span.start));
   if (subjRes.pronoun) return { ...base, kind: "hold", reason: "pronoun subject" };
   if (subjRes.ambiguous) return { ...base, kind: "hold", reason: "ambiguous alias" };
@@ -1418,9 +1473,14 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   const authority = authRes.tags;
   for (const p of authRes.phrases) consumedCues.push(p);
   // a code-derived condition ("when registration closes") is a compared context
-  const attribution = reportHandled ? reportAttribution(text, rf.prefixEnd - 4) : null;
-  const context = [...(roles.context ?? []), ...(condPhrase ? [condPhrase] : []), ...(attribution ? [attribution] : [])]
-    .map((x) => x.trim().toLowerCase()).sort();
+  const attr = reportHandled ? reportAttribution(text, rf.prefixEnd - 4, policy) : { attribution: null, ambiguous: false };
+  if (attr.ambiguous) return { ...base, subjectKey, kind: "hold", reason: "ambiguous alias" };
+  const attribution = attr.attribution;
+  // REDTEAM16: context keeps exact case (names inside "for NASA staff" are
+  // identity, RT16-B01-B12); only the closed lead word folds (contextItem).
+  const condContext = condRange ? contextItem(text.slice(condRange.start, condRange.end)) : null;
+  const context = [...(roles.context ?? []).map(contextItem), ...(condContext ? [condContext] : []), ...(attribution ? [attribution] : [])]
+    .sort();
 
   // Positional coverage: own role spans, typed determiners and link material.
   const toks = tokensOf(text);
@@ -1471,7 +1531,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   let subject = subjRes.canonical ?? "THIS_EVENT";
   // nounRole already split off the determiner, so the noun is clause-initial
   // only when the role span is and no determiner was split from inside it.
-  const nounStart = (role: string, nr: NounRole) => atClauseStart(spanOf(role)?.start) && nr.noun === text.slice(spanOf(role)!.start, spanOf(role)!.end);
+  const nounStart = (role: string, nr: NounRole): ClausePosition => nr.noun === text.slice(spanOf(role)!.start, spanOf(role)!.end) ? atClauseStart(spanOf(role)?.start) : false;
   const objId = objNoun ? entityIdentity(objNoun.noun, nounStart("object", objNoun), policy) : null;
   const recId = !sc.reflexive && recNoun ? entityIdentity(recNoun.noun, nounStart("recipient", recNoun), policy) : null;
   if (objId?.ambiguous || recId?.ambiguous) return { ...base, subjectKey, kind: "hold", reason: "ambiguous alias" };
@@ -1505,6 +1565,9 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   // LINK / material location: the link or location surface is the compared slot,
   // so "the link is on the event page" never matches a different destination.
   // The full URL (query and fragment kept) plus the material noun is the identity.
+  // REDTEAM16: an http(s) URL with any userinfo ("alice@", "alice:pw@", even
+  // an empty "@") HOLDs; normalizeUrl does not carry it (RT16-E01-E04).
+  if (relationId === "LINK" && roles.link && /^\s*https?:\/\/[^/?#\s]*@/i.test(roles.link)) return { ...base, subjectKey, kind: "hold", reason: "url userinfo" };
   if (relationId === "LINK" && roles.link) object = `${material}@${normalizeUrl(roles.link)}`;
 
   const slots: Slots = {
@@ -1534,8 +1597,8 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
 function correctsSame(a: TypedClause, b: TypedClause): boolean {
   if (!a.slots || !b.slots) return false;
   const x = a.slots, y = b.slots;
-  // REDTEAM15: folded scope, so a case variant sibling still counts as a correction
-  if (entityScope(x.subject) !== entityScope(y.subject) || x.relation !== y.relation) return false;
+  // REDTEAM16: exact entityIdentity scope (declared case-insensitive aliases share it)
+  if (x.subject !== y.subject || x.relation !== y.relation) return false;
   if ((x.number ?? null) !== (y.number ?? null)) return true;
   if ((x.object ?? null) !== (y.object ?? null)) return true;
   if (!!x.negation !== !!y.negation) return true;

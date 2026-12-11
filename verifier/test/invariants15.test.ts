@@ -13,7 +13,7 @@ import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";
 import type { Extraction, Roles } from "../src/extractor.ts";
 import type { Frame } from "../src/types.ts";
-import { entityIdentity, entityScope } from "../src/pipeline.ts";
+import { entityIdentity } from "../src/pipeline.ts";
 import { CASE_FOLD_WORDS } from "../src/tables.ts";
 
 const E = "E_INV15";
@@ -88,9 +88,11 @@ test("inv15 recipient case is identity both ways", () => {
 test("inv15 sentence-initial closed common words still fold, both ways", () => {
   const free = (t: string, s: string) => one(t, "F9", { subject: s, status: "free" });
   const open = (t: string, s: string) => one(t, "F9", { subject: s, status: "open" });
-  // "Entry is free." == "entry is free." (both sentence-initial)
-  assert.equal(runCase(kase("Entry is free.", free("Entry is free.", "Entry"), [src("s", "entry is free.", free("entry is free.", "entry"))])).verdict, "CLEAR");
-  assert.equal(runCase(kase("entry is free.", free("entry is free.", "entry"), [src("s", "Entry is free.", free("Entry is free.", "Entry"))])).verdict, "CLEAR");
+  // REDTEAM16 (RT16-A01/A05) supersedes: "Entry is free." vs "entry is free."
+  // (both sentence-initial) now HOLDs both ways; a lower-case sentence start
+  // is not normal writing and keeps its own identity.
+  assert.equal(runCase(kase("Entry is free.", free("Entry is free.", "Entry"), [src("s", "entry is free.", free("entry is free.", "entry"))])).verdict, "HOLD");
+  assert.equal(runCase(kase("entry is free.", free("entry is free.", "entry"), [src("s", "Entry is free.", free("Entry is free.", "Entry"))])).verdict, "HOLD");
   // after an accepted report prefix the embedded clause start folds too
   const r = "The organiser announced that registration is open.";
   assert.equal(runCase(kase(r, open(r, "registration"), [src("s", "Registration is open.", open("Registration is open.", "Registration"))])).verdict, "CLEAR");
@@ -102,13 +104,16 @@ test("inv15 sentence-initial closed common words still fold, both ways", () => {
 
 test("inv15 the fold is clause-initial only and only the first capital", () => {
   const id = (s: string, init: boolean) => entityIdentity(s, init, POLICY).key;
-  assert.equal(id("Entry", true), id("entry", true));
+  assert.notEqual(id("Entry", true), id("entry", true)); // REDTEAM16: lower-case sentence start is marked
+  assert.equal(id("Entry", true), id("entry", false)); // the orthographic capital folds to the mid-clause form
   assert.notEqual(id("Entry", false), id("entry", false)); // mid-sentence capital is identity
   assert.notEqual(id("ENTRY", true), id("entry", true)); // all caps is not a sentence-initial capital
   assert.notEqual(id("Class", true), id("class", true)); // not a fold word
-  assert.equal(entityScope(id("GitHub", false)), entityScope(id("Github", false))); // same candidate scope
+  assert.notEqual(id("GitHub", false), id("Github", false)); // REDTEAM16: no folded scope exists
 });
 
+// REDTEAM16: still HOLDs, now because the correction follows a "Heading:" and
+// its lower-case first word is orthographic (same identity), not via a folded scope.
 test("inv15 a lower-case correction still retires an exact-case fact (scope is folded)", () => {
   const free = (t: string, s: string, context?: string[]) => one(t, "F9", { subject: s, status: "free", ...(context ? { context } : {}) });
   const c = kase("Entry is free.", free("Entry is free.", "Entry"), [
@@ -170,8 +175,8 @@ test("inv15 scan: entityIdentity folds only via CASE_FOLD_WORDS, never NOUN_NUMB
   }
 });
 
-test("inv15 scan: verify.ts compares exact subject for support, folded scope only to widen HOLDs", () => {
-  assert.match(body(VERIFY, "function subjectMatch("), /entityScope\(a\.subject\) !== entityScope\(b\.subject\)/);
+// REDTEAM16 supersedes the folded-scope guard: invariants16.test.ts now
+// asserts exact identity for scope, conflict, retirement and taint.
+test("inv15 scan: verify.ts compares exact subject for support", () => {
   assert.match(body(VERIFY, "function diffSlots("), /if \(d\.subject !== f\.subject\) diffs\.push\("subject"\)/);
-  assert.match(VERIFY, /const taintKey = \(eventId: string, subject: string\) => tupleKey\(eventId, entityScope\(subject\)\)/);
 });
