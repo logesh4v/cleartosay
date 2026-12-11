@@ -838,8 +838,50 @@ function vocativeCommand(text: string, sc: SpanCheck): boolean {
   const subject = sc.list.find((n) => n.role === "subject")?.span;
   const verb = sc.list.find((n) => n.role === "relationVerb")?.span;
   if (!subject || !verb || subject.end > verb.start) return false;
-  if (!VOCATIVE_GAP.test(text.slice(subject.end, verb.start))) return false;
+  const gap = text.slice(subject.end, verb.start);
+  if (!VOCATIVE_GAP.test(gap) && !BRACKET_COMMAND_GAP.test(gap)) return false;
   return baseFormVerb(text.slice(verb.start, verb.end));
+}
+
+// REDTEAM25 invariant 1: an explicit subject followed by opening brackets (any
+// nesting) and then a base-form predicate is a command ("Hall A (hold 80
+// seats)", "Entry ((be free))"), in drafts and sources alike.
+const BRACKET_COMMAND_GAP = /^\s*[([{]+\s*$/;
+// REDTEAM25 invariant 1: no delimiter is discarded before positional coverage.
+// Every bracket character outside a validated link span must be explained by a
+// typed frame; the only frame that types brackets is F3 "SUBJ ( VALUE UNIT )",
+// exactly one "(" as the whole gap between the subject span and the value span
+// and exactly one ")" as the whole tail after the value span. Any other
+// bracket, anywhere, HOLDs.
+const BRACKET_CH = /[()[\]{}]/;
+function untypedDelimiter(text: string, outside: string, frame: string | undefined, sc: SpanCheck): boolean {
+  if (!BRACKET_CH.test(outside)) return false;
+  if (frame !== "F3") return true;
+  const subject = sc.list.find((n) => n.role === "subject")?.span;
+  const value = sc.list.find((n) => n.role === "value")?.span;
+  if (!subject || !value || sc.list.length !== 2 || subject.end > value.start) return true;
+  if (BRACKET_CH.test(text.slice(0, subject.end)) || BRACKET_CH.test(text.slice(value.start, value.end))) return true;
+  return !/^\s*\(\s*$/.test(text.slice(subject.end, value.start)) || !/^\s*\)\s*$/.test(text.slice(value.end));
+}
+
+// REDTEAM25 invariant 2: a period inside an exact, validated declared-proper
+// alias span ("Dr. Asha" declared with that exact proper form) is part of the
+// identity, not a sentence terminator. Those spans are masked (same length, so
+// no text is joined) before the terminator gate; every other period keeps the
+// fail-closed sentence-boundary rule. A declared form ending in a terminator is
+// never masked.
+const ENTITY_ROLES = new Set(["subject", "object", "recipient", "topics"]);
+function maskDeclaredProper(text: string, sc: SpanCheck, policy: Policy): string {
+  let out = text;
+  for (const n of sc.list) {
+    if (!ENTITY_ROLES.has(n.role)) continue;
+    const s = text.slice(n.span.start, n.span.end), k = s.toLowerCase();
+    const ids = Object.hasOwn(policy.aliases, k) ? policy.aliases[k] : undefined;
+    const form = Object.hasOwn(policy.properForms ?? {}, k) ? policy.properForms![k] : undefined;
+    if (!ids || ids.length !== 1 || form !== s || /[.!\u2026]$/.test(s)) continue;
+    out = out.slice(0, n.span.start) + "x".repeat(s.length) + out.slice(n.span.end);
+  }
+  return out;
 }
 
 
@@ -1554,7 +1596,13 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     // terminator ("Hall A! Hold 80 seats", "Asha... replace Meena"). The
     // extractor supplies no validated sentence boundary inside a clause, so
     // the clause HOLDs (a source with it is quarantined and backs nothing).
-    if (INTERNAL_TERMINATOR.test(outside)) return { ...base, kind: "hold", reason: "sentence terminator in clause" };
+    // REDTEAM25: checked outside the link span and outside validated
+    // declared-proper alias spans only (maskDeclaredProper).
+    {
+      const masked = maskDeclaredProper(text, sc, policy);
+      const outside = ls ? masked.slice(0, ls.start) + masked.slice(ls.end) : masked;
+      if (INTERNAL_TERMINATOR.test(outside)) return { ...base, kind: "hold", reason: "sentence terminator in clause" };
+    }
     // REDTEAM8 invariant 1: an approved hashtag is edge-gap decoration only.
     // Any hash sign inside a clause (bound role or uncovered text), outside a
     // LINK span that the link grammar validates as a URL, HOLDs (RT8-A22-A24).
@@ -1576,6 +1624,11 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (invertedAux(text, sc, c.frame, exclusions)) return { ...base, kind: "hold", reason: "question" };
   if (!statusDeclarative(sc, roles)) return { ...base, kind: "hold", reason: "imperative" };
   if (vocativeCommand(text, sc)) return { ...base, kind: "hold", reason: "vocative command" };
+  {
+    const ls = sc.list.find((n) => n.role === "link")?.span;
+    const outside = ls ? text.slice(0, ls.start) + text.slice(ls.end) : text;
+    if (untypedDelimiter(text, outside, c.frame, sc)) return { ...base, kind: "hold", reason: "untyped delimiter" };
+  }
 
   // subject (an implied subject is THIS_EVENT and nothing else)
   let subjRes: SubjectRes = { canonical: "THIS_EVENT" };
