@@ -31,7 +31,7 @@ export const RELATIONS: RelationDef[] = [
   { id: "LOCATED_AT", synonyms: ["at", "in", "held in", "held at", "be held in", "be held at", "will be held in", "will be held at", "takes place in", "takes place at", "will be in", "was in"], scheduled: true },
   { id: "PRICE", synonyms: ["costs", "cost", "priced at"], scheduled: true, defaultUnit: "INR" },
   { id: "TOPIC", synonyms: ["covers", "cover", "on topic"] },
-  { id: "STATUS", synonyms: ["is", "are", "be"] },
+  { id: "STATUS", synonyms: ["is", "are", "be", "remains", "remain"] },
   { id: "LINK", synonyms: ["register at", "sign up at", "link"] },
   { id: "CONTACT", synonyms: ["contact", "call", "email"] },
   { id: "HAS", synonyms: ["has access", "has", "have"] },

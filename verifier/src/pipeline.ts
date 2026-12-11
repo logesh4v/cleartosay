@@ -824,6 +824,9 @@ function statusDeclarative(sc: SpanCheck, roles: CheckedRoles): boolean {
 const VOCATIVE_GAP = /^\s*(?:[,:;\-\u2013\u2014]|[.!\u2026]+)\s*$/;
 // A terminator followed by whitespace and more text inside one clause.
 const INTERNAL_TERMINATOR = /[.!\u2026]+\s+\S/;
+// REDTEAM24: "remains"/"remain" is a STATUS copula only as the exact gap
+// between the subject span and the status span ("Registration remains open").
+const STATUS_COPULA_GAP = /^(\s+)(remains|remain)\s+$/i;
 const RELATION_FORMS: ReadonlySet<string> = new Set(RELATIONS.flatMap((r) => [...r.synonyms, ...(r.converseSynonyms ?? [])]));
 function baseFormVerb(verb: string): boolean {
   const v = verb.trim().toLowerCase();
@@ -1767,6 +1770,11 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (objNoun) quant.push(`object:${objNoun.det}`);
   const recNoun = sc.reflexive ? null : nounOf("recipient");
   if (recNoun) quant.push(`recipient:${recNoun.det}`);
+  if (relationId === "STATUS" && roles.status && !roles.relationVerb) {
+    const ss = spanOf("subject"), sts = spanOf("status");
+    const m = ss && sts && ss.end <= sts.start ? STATUS_COPULA_GAP.exec(text.slice(ss.end, sts.start)) : null;
+    if (m && ss) covered.push([ss.end + m[1].length, ss.end + m[1].length + m[2].length]);
+  }
   let material = "";
   if (relationId === "LINK" && spanOf("link")) {
     const lm = linkMaterial(toks, spanOf("link")!);
