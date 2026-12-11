@@ -445,8 +445,21 @@ export function networkShaped(link: string): boolean {
   return link.split(/\s+/).filter(Boolean).some((t) =>
     NETWORK_TOKEN.test(t) || (IDN_TOKEN.test(t) && /[^\x00-\x7f]/.test(t.split(/[:/?#]/)[0])));
 }
+// REDTEAM20: the material-location route is an ALLOWLIST, not a list of bad
+// shapes. A LINK surface with no URI scheme may be a material location only
+// when it is plain words of letters separated by single spaces ("Event Page",
+// "the shared folder"). Any other character (. / \ : @ ~ _ # ? % ( ) [ ] < >,
+// a digit, a tab, a double space) HOLDs "url form": the surface must then be
+// one strict http(s) URL (RT20-A01-A23: odd hosts, IPv6, emails, handles,
+// single-label hosts, wrapped hosts, local/relative/UNC paths).
+// networkShaped above is kept as the first rule; this one subsumes it.
+const MATERIAL_PHRASE = /^\p{L}+(?: \p{L}+)*$/u;
+export function materialPhrase(link: string): boolean {
+  return MATERIAL_PHRASE.test(link);
+}
 function linkReason(link: string): string | null {
   if (!URI_SCHEME.test(link) && networkShaped(link)) return "url form";
+  if (!URI_SCHEME.test(link) && !materialPhrase(link)) return "url form";
   if (!URI_SCHEME.test(link)) return null;
   let url: URL;
   try { url = new URL(link); } catch { return "url form"; }
