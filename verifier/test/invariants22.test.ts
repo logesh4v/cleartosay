@@ -19,6 +19,7 @@ import type { Case, SrcSpec } from "./build.ts";
 import type { Extraction, Roles } from "../src/extractor.ts";
 import type { Frame } from "../src/types.ts";
 import type { Policy } from "../src/pipeline.ts";
+import { NO_SUBJECT_REASON } from "../src/pipeline.ts";
 
 const E = "E_INV22";
 const ALIASES: Record<string, string[]> = {
@@ -97,6 +98,24 @@ for (const [t, f, r] of PREFIXED) for (const p of PUNCT) {
     assert.equal(run("pre", `${t}${p}`, f, r, `${t}.`, f, r), "HOLD");
   });
 }
+
+// Ruling 2026-12-11: RT-C04 and RT-C10 are correctly held, and the HOLD
+// reason tells the author to state the fact with a subject.
+test("inv22 ruled subjectless commands HOLD with the restate-with-a-subject reason", () => {
+  const cases: Array<[string, Frame, Roles]> = [
+    ["Use Hall B for the meetup", "F5", { relationVerb: "in", object: "Hall B" }],
+    ["Choose Kiro or Bedrock for the club workshop", "F10", { subject: "the workshop", relationVerb: "cover", topics: ["Kiro", "Bedrock"] }],
+    ["Start at 9 AM UTC", "F4", { subject: "the event", relationVerb: "Start", date: "9 AM UTC" }],
+  ];
+  for (const [t, f, r] of cases) for (const p of PUNCT) {
+    const c: Case = { id: "ruled", group: "adversarial", expect: "HOLD", eventId: E, draftText: `${t}${p}`, draftEx: one(`${t}${p}`, f, r),
+      sources: [src("s-ruled", `${t}.`, one(`${t}.`, f, r))], policy: POLICY };
+    const res = runCase(c);
+    assert.equal(res.verdict, "HOLD", t);
+    assert.equal(res.reason, NO_SUBJECT_REASON, t);
+    assert.match(res.reason ?? "", /state the fact with a subject/);
+  }
+});
 
 test("inv22 source scan: every THIS_EVENT path goes through impliedFragment", () => {
   const code = readFileSync(new URL("../src/pipeline.ts", import.meta.url), "utf8");

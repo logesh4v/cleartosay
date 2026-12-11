@@ -860,6 +860,9 @@ const IMPLIED_FRAGMENT: Record<string, RegExp> = {
   F12: /^(?:@inv )?(?:(?:@on|@at|@in) )?(?:<date>|<status>|<value>(?: of seats)?)$/,
 };
 const INVITATION = ["join", "us"];
+// Ruled 2026-12-11 (RT-C04, RT-C10): a subjectless command is held, and the
+// author is told how to restate it as a checkable fact.
+export const NO_SUBJECT_REASON = "no subject: this reads as a command, not a fact; state the fact with a subject, for example \"Hall A and Hall B are both open for the meetup.\"";
 const EVENT_NP_DET = new Set(["the", "this", "our"]);
 const EVENT_NP_MOD = new Set(["college", "community", "club"]);
 const EVENT_NP_HEAD = new Set(["event", "meetup", "workshop", "session", "conference", "meeting"]);
@@ -903,7 +906,7 @@ export function impliedFragment(text: string, sc: SpanCheck, frame: string | und
     items.splice(0, k + 1, { sym: "@evt", start: items[0].start, end: items[k].end });
   } else if (items.some((i) => i.sym.startsWith("!"))) {
     // a verb form with no subject before it is command force
-    return hold("imperative");
+    return hold(NO_SUBJECT_REASON);
   }
   // the closed invitation opener, only as the first two tokens
   const invitation: Array<[number, number]> = [];
@@ -911,7 +914,7 @@ export function impliedFragment(text: string, sc: SpanCheck, frame: string | und
     invitation.push([items[0].start, items[1].end]);
     items.splice(0, 2, { sym: "@inv", start: items[0].start, end: items[1].end });
   }
-  if (!grammar.test(items.map((i) => i.sym).join(" "))) return hold("implied subject shape");
+  if (!grammar.test(items.map((i) => i.sym).join(" "))) return hold(NO_SUBJECT_REASON);
   return { ok: true, invitation };
 }
 
