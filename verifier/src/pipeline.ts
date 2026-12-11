@@ -187,11 +187,13 @@ function resolveSubject(raw: string, policy: Policy): SubjectRes {
 }
 // REDTEAM13: lower-casing must not collapse a proper name onto a common word
 // ("May" vs "may", "Bill" vs "bill"). Words outside the closed common set
-// (foldableWord) keep their first-letter case in the subject key, so the two
-// surfaces are different subjects. Common role words fold freely.
+// (foldableWord) keep their case in the subject key, so the two surfaces are
+// different subjects. Common role words fold freely.
+// REDTEAM14: the key keeps each such word's exact case-preserving surface, not
+// only its first letter, so an internal capital is identity too ("McKay" vs
+// "Mckay", "GitHub" vs "Github") (RT14-D01..D08). Runs after Unicode validation.
 function caseTag(raw: string): string {
-  const shape = raw.trim().split(/\s+/).filter((w) => w && !foldableWord(w.toLowerCase()))
-    .map((w) => (w[0] === w[0].toLowerCase() ? "l" : "U")).join("");
+  const shape = raw.trim().split(/\s+/).filter((w) => w && !foldableWord(w.toLowerCase())).join(" ");
   return shape ? `|case:${shape}` : "";
 }
 
