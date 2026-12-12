@@ -5,10 +5,7 @@
       "Sid": "Logs",
       "Effect": "Allow",
       "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
-      "Resource": [
-        "arn:aws:logs:ap-southeast-2:633898796092:log-group:/aws/lambda/cts-verify-d5:*",
-        "arn:aws:logs:ap-southeast-2:633898796092:log-group:/aws/lambda/cts-publish-d5:*"
-      ]
+      "Resource": "arn:aws:logs:ap-southeast-2:633898796092:log-group:/aws/lambda/cts-publish-d5:*"
     },
     {
       "Sid": "D5ReadAndMarkReceiptOnly",

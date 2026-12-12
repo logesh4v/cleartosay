@@ -537,9 +537,17 @@ export const GONE = [
   ["gone-fn-cts-check-d5.out", "ResourceNotFoundException"],
   ["gone-fn-cts-verify-d5.out", "ResourceNotFoundException"],
   ["gone-fn-cts-publish-d5.out", "ResourceNotFoundException"],
+  // R7-m1: a Lambda's CloudWatch log group is not deleted with the function, so
+  // D6a deletes the three D5 groups and Gate 0 requires each absent.
+  ["gone-loggroup-cts-check-d5.out", "ResourceNotFoundException"],
+  ["gone-loggroup-cts-verify-d5.out", "ResourceNotFoundException"],
+  ["gone-loggroup-cts-publish-d5.out", "ResourceNotFoundException"],
   ["gone-table-cts-receipts-d5.out", "ResourceNotFoundException"],
   ["gone-role-cts-check-d5-role.out", "NoSuchEntity"],
-  ["gone-role-cts-tools-d5-role.out", "NoSuchEntity"],
+  // R7-m2: the shared cts-tools-d5-role was split into a read-only verify role
+  // and a read/mark publish role; both must be gone.
+  ["gone-role-cts-verify-d5-role.out", "NoSuchEntity"],
+  ["gone-role-cts-publish-d5-role.out", "NoSuchEntity"],
   ["gone-role-cts-d5-tester.out", "NoSuchEntity"],
   ["gone-policy-cts-gateway-d5-invoke.out", "NoSuchEntity"],
 ];
@@ -559,7 +567,7 @@ export function gate0(dir) {
   }
   const rb = readback(dir, "prod");
   problems.push(...rb.problems);
-  return { problems, summary: `no D5 receipt is reachable: D5 table, D5 functions, D5 roles and the gateway D5 invoke policy are gone; ${rb.summary}` };
+  return { problems, summary: `no D5 receipt is reachable: D5 table, D5 functions, their log groups, D5 roles and the gateway D5 invoke policy are gone; ${rb.summary}` };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2));

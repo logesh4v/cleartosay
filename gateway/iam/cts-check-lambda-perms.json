@@ -10,7 +10,7 @@
     {
       "Sid": "WriteReceiptOnClearOnly",
       "Effect": "Allow",
-      "Action": ["dynamodb:PutItem", "dynamodb:GetItem"],
+      "Action": ["dynamodb:PutItem"],
       "Resource": "arn:aws:dynamodb:ap-southeast-2:633898796092:table/cts-receipts"
     },
     {

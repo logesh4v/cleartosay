@@ -36,8 +36,9 @@ roles (R3-B3):
 - **Separate table and tool copies.** `cts-check-d5` writes only to the
   disposable table `cts-receipts-d5`. D5 drives the gateway against two
   disposable tool copies, `cts-verify-d5` and `cts-publish-d5` (bundle
-  `dist/toolsd5.mjs`, role `cts-tools-d5-role`), which read only
-  `cts-receipts-d5` and accept only `issuer == d5`. Production functions refuse
+  `dist/toolsd5.mjs`, with separate roles mirroring production: read-only
+  `cts-verify-d5-role` and read/mark `cts-publish-d5-role`; R7-m2), which read
+  only `cts-receipts-d5` and accept only `issuer == d5`. Production functions refuse
   to start against the D5 table. For D5 the gateway's two targets are pointed
   at the copies (D5.0) and pointed back afterwards (D5.14, always run). No D5
   step changes the production `cts-verify` / `cts-publish` Lambdas'
@@ -130,11 +131,11 @@ aws lambda create-function --function-name cts-publish --runtime nodejs22.x --ro
 ```
 
 ```
-aws lambda create-function --function-name cts-verify-d5 --runtime nodejs22.x --role arn:aws:iam::633898796092:role/cts-tools-d5-role --handler toolsd5.verifyHandler --timeout 15 --zip-file fileb:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/dist/cts-verify-d5.zip --environment "Variables={CTS_RECEIPTS_TABLE=cts-receipts-d5,CTS_REGION=ap-southeast-2,CTS_TEAM=team-a}" --region ap-southeast-2 && aws lambda wait function-active-v2 --function-name cts-verify-d5 --region ap-southeast-2 && echo "OK: cts-verify-d5 active"
+aws lambda create-function --function-name cts-verify-d5 --runtime nodejs22.x --role arn:aws:iam::633898796092:role/cts-verify-d5-role --handler toolsd5.verifyHandler --timeout 15 --zip-file fileb:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/dist/cts-verify-d5.zip --environment "Variables={CTS_RECEIPTS_TABLE=cts-receipts-d5,CTS_REGION=ap-southeast-2,CTS_TEAM=team-a}" --region ap-southeast-2 && aws lambda wait function-active-v2 --function-name cts-verify-d5 --region ap-southeast-2 && echo "OK: cts-verify-d5 active"
 ```
 
 ```
-aws lambda create-function --function-name cts-publish-d5 --runtime nodejs22.x --role arn:aws:iam::633898796092:role/cts-tools-d5-role --handler toolsd5.publishHandler --timeout 15 --zip-file fileb:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/dist/cts-publish-d5.zip --environment "Variables={CTS_RECEIPTS_TABLE=cts-receipts-d5,CTS_REGION=ap-southeast-2,CTS_TEAM=team-a}" --region ap-southeast-2 && aws lambda wait function-active-v2 --function-name cts-publish-d5 --region ap-southeast-2 && echo "OK: cts-publish-d5 active"
+aws lambda create-function --function-name cts-publish-d5 --runtime nodejs22.x --role arn:aws:iam::633898796092:role/cts-publish-d5-role --handler toolsd5.publishHandler --timeout 15 --zip-file fileb:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/dist/cts-publish-d5.zip --environment "Variables={CTS_RECEIPTS_TABLE=cts-receipts-d5,CTS_REGION=ap-southeast-2,CTS_TEAM=team-a}" --region ap-southeast-2 && aws lambda wait function-active-v2 --function-name cts-publish-d5 --region ap-southeast-2 && echo "OK: cts-publish-d5 active"
 ```
 
 ```
@@ -207,7 +208,7 @@ in that case skip it and continue.
 **D4.0 Confirm the project exists (create it only if it is missing).**
 
 ```
-P=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway; if [ -f "$P/agentcore/agentcore.json" ]; then echo "OK: project exists at $P"; else cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway && agentcore create --name ctsgateway --template empty --skip-git && echo "OK: project created at $P"; fi
+P=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway; if [ -f "$P/agentcore/agentcore.json" ]; then echo "OK: project exists at $P"; else cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway && AWS_REGION=ap-southeast-2 agentcore create --name ctsgateway --template empty --skip-git && echo "OK: project created at $P"; fi
 ```
 
 **D4.1 Install the project's pinned CDK dependencies** (deploy refuses to run
@@ -221,7 +222,7 @@ cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway/agentcore/cd
 using the owner-made role:
 
 ```
-cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && agentcore add gateway --name cts-gateway --authorizer-type AWS_IAM --protocol-type MCP --role-arn arn:aws:iam::633898796092:role/cts-gateway-role
+cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && AWS_REGION=ap-southeast-2 agentcore add gateway --name cts-gateway --authorizer-type AWS_IAM --protocol-type MCP --role-arn arn:aws:iam::633898796092:role/cts-gateway-role
 ```
 
 **D4.3 Declare the two Lambda targets.** Target name drives the tool action
@@ -229,11 +230,11 @@ prefix (`<targetName>___<toolName>`), so they are `ctsVerify` and `ctsPublish`
 to match the Cedar policy.
 
 ```
-cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && agentcore add gateway-target --gateway cts-gateway --target-configuration '{"name":"ctsVerify","targetType":"lambdaFunctionArn","lambdaFunctionArn":{"lambdaArn":"arn:aws:lambda:ap-southeast-2:633898796092:function:cts-verify","toolSchemaFile":"../gateway/tool-schema-verify.json"}}'
+cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && AWS_REGION=ap-southeast-2 agentcore add gateway-target --gateway cts-gateway --target-configuration '{"name":"ctsVerify","targetType":"lambdaFunctionArn","lambdaFunctionArn":{"lambdaArn":"arn:aws:lambda:ap-southeast-2:633898796092:function:cts-verify","toolSchemaFile":"../gateway/tool-schema-verify.json"}}'
 ```
 
 ```
-cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && agentcore add gateway-target --gateway cts-gateway --target-configuration '{"name":"ctsPublish","targetType":"lambdaFunctionArn","lambdaFunctionArn":{"lambdaArn":"arn:aws:lambda:ap-southeast-2:633898796092:function:cts-publish","toolSchemaFile":"../gateway/tool-schema-publish.json"}}'
+cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && AWS_REGION=ap-southeast-2 agentcore add gateway-target --gateway cts-gateway --target-configuration '{"name":"ctsPublish","targetType":"lambdaFunctionArn","lambdaFunctionArn":{"lambdaArn":"arn:aws:lambda:ap-southeast-2:633898796092:function:cts-publish","toolSchemaFile":"../gateway/tool-schema-publish.json"}}'
 ```
 
 **D4.4 Build locally, then deploy the gateway.** The first deploy creates the
@@ -243,7 +244,7 @@ as CDK assets). [UNVERIFIED: the first live deploy, including bootstrap, has not
 been run.]
 
 ```
-cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && agentcore build && agentcore deploy
+cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && AWS_REGION=ap-southeast-2 agentcore build && AWS_REGION=ap-southeast-2 agentcore deploy
 ```
 
 Check the gateway exists exactly once and is READY:
@@ -258,14 +259,14 @@ policy, filled Cedar).
 **D4.5 Declare the policy engine attached to the gateway in LOG_ONLY.**
 
 ```
-cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && agentcore add policy-engine --name cts_policy_engine --attach-to-gateways cts-gateway --attach-mode log-only
+cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && AWS_REGION=ap-southeast-2 agentcore add policy-engine --name cts_policy_engine --attach-to-gateways cts-gateway --attach-mode log-only
 ```
 
 **D4.6 Build and deploy the engine.** If it fails, read the reason (commonly a
 missing gateway-role Policy permission from OWNER-IAM 18) before continuing.
 
 ```
-cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && agentcore build && agentcore deploy
+cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && AWS_REGION=ap-southeast-2 agentcore build && AWS_REGION=ap-southeast-2 agentcore deploy
 ```
 
 Now run **OWNER-IAM 19** (engine id, confirm the attachment, tighten the
@@ -276,11 +277,11 @@ current gateway's ARN and no placeholder. `add policy` copies the statement
 into `agentcore.json` at this moment, so the file must be right now.
 
 ```
-D=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway; GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); if printf '%s' "$GW" | grep -Eq '^[0-9a-z-]+-[0-9a-z]{10}$' && grep -q "gateway/$GW\"" "$D/gateway/policy.filled.cedar" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$D/gateway/policy.filled.cedar")"; then cd "$D/ctsgateway" && agentcore add policy --name ctsPublishAfterClear --engine cts_policy_engine --statement file://../gateway/policy.filled.cedar && echo "OK: policy declared for gateway $GW"; else echo "STOP: gateway/policy.filled.cedar is missing, stale or unfilled; rerun OWNER-IAM 18"; fi
+D=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway; GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); if printf '%s' "$GW" | grep -Eq '^[0-9a-z-]+-[0-9a-z]{10}$' && grep -q "gateway/$GW\"" "$D/gateway/policy.filled.cedar" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$D/gateway/policy.filled.cedar")"; then cd "$D/ctsgateway" && AWS_REGION=ap-southeast-2 agentcore add policy --name ctsPublishAfterClear --engine cts_policy_engine --statement file://../gateway/policy.filled.cedar && echo "OK: policy declared for gateway $GW"; else echo "STOP: gateway/policy.filled.cedar is missing, stale or unfilled; rerun OWNER-IAM 18"; fi
 ```
 
 ```
-cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && agentcore build && agentcore deploy
+cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && AWS_REGION=ap-southeast-2 agentcore build && AWS_REGION=ap-southeast-2 agentcore deploy
 ```
 
 **D4.8 Promote LOG_ONLY -> ENFORCE by the documented path (R3-M1):** set
@@ -291,7 +292,7 @@ edit, followed by `agentcore build`, was dry-run locally: the synthesized
 gateway's `Mode` changed from `LOG_ONLY` to `ENFORCE`.)
 
 ```
-cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && node -e 'const fs=require("fs");const p=process.argv[1];const j=JSON.parse(fs.readFileSync(p,"utf8"));const g=(j.agentCoreGateways||[]).filter(x=>x.name==="cts-gateway");if(g.length!==1||!g[0].policyEngineConfiguration||g[0].policyEngineConfiguration.policyEngineName!=="cts_policy_engine"){console.error("STOP: cts-gateway attached to cts_policy_engine not found in "+p);process.exit(1)}g[0].policyEngineConfiguration.mode="ENFORCE";fs.writeFileSync(p,JSON.stringify(j,null,2)+"\n");console.log("OK: mode set to ENFORCE in "+p)' agentcore/agentcore.json && agentcore build && agentcore deploy
+cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && node -e 'const fs=require("fs");const p=process.argv[1];const j=JSON.parse(fs.readFileSync(p,"utf8"));const g=(j.agentCoreGateways||[]).filter(x=>x.name==="cts-gateway");if(g.length!==1||!g[0].policyEngineConfiguration||g[0].policyEngineConfiguration.policyEngineName!=="cts_policy_engine"){console.error("STOP: cts-gateway attached to cts_policy_engine not found in "+p);process.exit(1)}g[0].policyEngineConfiguration.mode="ENFORCE";fs.writeFileSync(p,JSON.stringify(j,null,2)+"\n");console.log("OK: mode set to ENFORCE in "+p)' agentcore/agentcore.json && AWS_REGION=ap-southeast-2 agentcore build && AWS_REGION=ap-southeast-2 agentcore deploy
 ```
 
 **D4.9 Read-back gate: must print PASS before D5.** It reads the deployed
@@ -378,7 +379,7 @@ tree that is committed). Helper: `gateway/scripts/d5.mjs` (no AWS calls; it
 builds request bodies and checks captured files; tested in
 `test/d5_script.test.ts`).
 
-Before D5, D4.9 must have printed PASS and OWNER-IAM steps 13a-13c must be done.
+Before D5, D4.9 must have printed PASS and OWNER-IAM steps 13a-13e must be done.
 
 **D5.0 Point the gateway's two targets at the D5 tool copies.** Edits the two
 target `lambdaArn` values in `agentcore.json` (`d5.mjs retarget`, which refuses
@@ -395,7 +396,7 @@ ARNs changed to `cts-verify-d5` / `cts-publish-d5` and back. [UNVERIFIED: the
 live deploy of a target ARN change.])
 
 ```
-M=/Users/logesh/.cts-d5-tmp/run-state; C=/Users/logesh/.cts-d5-tmp/aws-config; if ! aws configure list --profile default 2>/dev/null | grep -E '^ *access_key ' | grep -q 'shared-credentials-file'; then echo "STOP: profile default does not take its keys from ~/.aws/credentials (SSO, credential_process or no keys); D5 needs an existing compatible source profile named default whose keys are already in ~/.aws/credentials; do not add keys for D5, stop and arrange that profile first"; elif ! node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs begin "$M" "$C"; then echo "STOP: a stopped D5 run is not cleaned up; run D5.14 until it prints PASS and then D5.15, or go to D6a"; elif cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs retarget /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway/agentcore/agentcore.json d5 && agentcore build && agentcore deploy; then R=$(mktemp -d); GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); aws lambda get-function-configuration --function-name cts-verify --region ap-southeast-2 --query Environment.Variables --output json > "$R/verify-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-publish --region ap-southeast-2 --query Environment.Variables --output json > "$R/publish-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-verify-d5 --region ap-southeast-2 --query Environment.Variables --output json > "$R/verify-d5-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-publish-d5 --region ap-southeast-2 --query Environment.Variables --output json > "$R/publish-d5-env.json" 2>&1; aws lambda get-function-url-config --function-name cts-receiver --region ap-southeast-2 --query FunctionUrl --output text > "$R/receiver-url.txt" 2>&1; for t in $(aws bedrock-agentcore-control list-gateway-targets --gateway-identifier "$GW" --region ap-southeast-2 --query "items[].targetId" --output text); do aws bedrock-agentcore-control get-gateway-target --gateway-identifier "$GW" --target-id "$t" --region ap-southeast-2 --query "{name:name,status:status,lambdaArn:targetConfiguration.mcp.lambda.lambdaArn}" --output json > "$R/target-$t.json" 2>&1; done; node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs readback "$R" d5; else echo "STOP: retarget or deploy failed; run D5.14 now"; fi
+M=/Users/logesh/.cts-d5-tmp/run-state; C=/Users/logesh/.cts-d5-tmp/aws-config; if ! aws configure list --profile default 2>/dev/null | grep -E '^ *access_key ' | grep -q 'shared-credentials-file'; then echo "STOP: profile default does not take its keys from ~/.aws/credentials (SSO, credential_process or no keys); D5 needs an existing compatible source profile named default whose keys are already in ~/.aws/credentials; do not add keys for D5, stop and arrange that profile first"; elif ! node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs begin "$M" "$C"; then echo "STOP: a stopped D5 run is not cleaned up; run D5.14 until it prints PASS and then D5.15, or go to D6a"; elif cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs retarget /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway/agentcore/agentcore.json d5 && AWS_REGION=ap-southeast-2 agentcore build && AWS_REGION=ap-southeast-2 agentcore deploy; then R=$(mktemp -d); GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); aws lambda get-function-configuration --function-name cts-verify --region ap-southeast-2 --query Environment.Variables --output json > "$R/verify-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-publish --region ap-southeast-2 --query Environment.Variables --output json > "$R/publish-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-verify-d5 --region ap-southeast-2 --query Environment.Variables --output json > "$R/verify-d5-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-publish-d5 --region ap-southeast-2 --query Environment.Variables --output json > "$R/publish-d5-env.json" 2>&1; aws lambda get-function-url-config --function-name cts-receiver --region ap-southeast-2 --query FunctionUrl --output text > "$R/receiver-url.txt" 2>&1; for t in $(aws bedrock-agentcore-control list-gateway-targets --gateway-identifier "$GW" --region ap-southeast-2 --query "items[].targetId" --output text); do aws bedrock-agentcore-control get-gateway-target --gateway-identifier "$GW" --target-id "$t" --region ap-southeast-2 --query "{name:name,status:status,lambdaArn:targetConfiguration.mcp.lambda.lambdaArn}" --output json > "$R/target-$t.json" 2>&1; done; node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs readback "$R" d5; else echo "STOP: retarget or deploy failed; run D5.14 now"; fi
 ```
 
 **D5.1 Create a fresh evidence folder; record the start time, the gateway id and five policy-session ids.**
@@ -586,7 +587,7 @@ E=/Users/logesh/.kiro/crew/workspace/cleartosay/d5-evidence; C=/Users/logesh/.ct
 Project status, role ARNs, the receiver URL auth type, and the absence of a cts-publish (and cts-publish-d5) resource policy (M2: expect `ResourceNotFoundException`):
 
 ```
-E=/Users/logesh/.kiro/crew/workspace/cleartosay/d5-evidence; C=/Users/logesh/.cts-d5-tmp/aws-config; (cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && agentcore status --json > "$E/c9-agentcore-status.json" 2>&1); for r in cts-gateway-role cts-verify-role cts-publish-role cts-receiver-role cts-check-role cts-check-d5-role cts-tools-d5-role cts-agent-invoker cts-d5-tester; do aws iam get-role --role-name "$r" --query Role.Arn --output text; done > "$E/c9-role-arns.txt"; aws lambda get-function-url-config --function-name cts-receiver --region ap-southeast-2 --query AuthType --output text > "$E/c9-receiver-authtype.txt"; aws lambda get-policy --function-name cts-publish --region ap-southeast-2 > "$E/c9-publish-resource-policy.out" 2>&1; aws lambda get-policy --function-name cts-publish-d5 --region ap-southeast-2 > "$E/c9-publish-d5-resource-policy.out" 2>&1; if [ "$(cat "$E/c9-receiver-authtype.txt")" = "AWS_IAM" ] && grep -q ResourceNotFoundException "$E/c9-publish-resource-policy.out" && grep -q ResourceNotFoundException "$E/c9-publish-d5-resource-policy.out" && [ "$(wc -l < "$E/c9-role-arns.txt" | tr -d ' ')" = 9 ]; then echo "PASS: configuration recorded"; else echo "STOP: read $E/c9-*"; fi
+E=/Users/logesh/.kiro/crew/workspace/cleartosay/d5-evidence; C=/Users/logesh/.cts-d5-tmp/aws-config; (cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && AWS_REGION=ap-southeast-2 agentcore status --json > "$E/c9-agentcore-status.json" 2>&1); for r in cts-gateway-role cts-verify-role cts-publish-role cts-receiver-role cts-check-role cts-check-d5-role cts-verify-d5-role cts-publish-d5-role cts-agent-invoker cts-d5-tester; do aws iam get-role --role-name "$r" --query Role.Arn --output text; done > "$E/c9-role-arns.txt"; aws lambda get-function-url-config --function-name cts-receiver --region ap-southeast-2 --query AuthType --output text > "$E/c9-receiver-authtype.txt"; aws lambda get-policy --function-name cts-publish --region ap-southeast-2 > "$E/c9-publish-resource-policy.out" 2>&1; aws lambda get-policy --function-name cts-publish-d5 --region ap-southeast-2 > "$E/c9-publish-d5-resource-policy.out" 2>&1; if [ "$(cat "$E/c9-receiver-authtype.txt")" = "AWS_IAM" ] && grep -q ResourceNotFoundException "$E/c9-publish-resource-policy.out" && grep -q ResourceNotFoundException "$E/c9-publish-d5-resource-policy.out" && [ "$(wc -l < "$E/c9-role-arns.txt" | tr -d ' ')" = 10 ]; then echo "PASS: configuration recorded"; else echo "STOP: read $E/c9-*"; fi
 ```
 
 The Cedar policy and Policy metrics: [UNVERIFIED] the exact `list-policies`
@@ -623,7 +624,7 @@ E=/Users/logesh/.kiro/crew/workspace/cleartosay/d5-evidence; C=/Users/logesh/.ct
 **D5.14 Restore the production tool path (always run, after the last case AND after every D5 STOP; R4-M1).** One idempotent command: it points the gateway's two targets back at production `cts-verify` / `cts-publish` (a no-op if they already are), builds and deploys, then, whatever happened before, puts both D5 copies back on `cts-receipts-d5` / `ap-southeast-2` / `team-a` (plus the receiver allow-list on `cts-publish-d5`; R5-m1: this undoes a case-10 STOP left on team-b), then reads back both production tool Lambdas' environment (exactly `CTS_RECEIPTS_TABLE=cts-receipts`, `CTS_REGION=ap-southeast-2`, `CTS_TEAM=team-a`, plus the receiver-host allow-list on `cts-publish`), both D5-copy environments exactly, and both targets (READY, on the production ARNs), and prints one PASS or STOP (`d5.mjs restored`). Only on PASS does it turn the run marker from `active` into `restored` (R6-M1); on STOP the marker stays `active` and D5.15 will not clean up. No D5 step writes the production tool Lambdas' configuration, so this command only reads them; if the read-back ever shows a wrong value, that is a STOP to investigate, not something D5 caused. If it prints STOP because a target is still updating, wait a minute and run it again.
 
 ```
-M=/Users/logesh/.cts-d5-tmp/run-state; cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs retarget /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway/agentcore/agentcore.json prod && agentcore build && agentcore deploy; R=$(mktemp -d); U=$(aws lambda get-function-url-config --function-name cts-receiver --region ap-southeast-2 --query FunctionUrl --output text); H=$(printf '%s' "$U" | sed -E 's#^https://##; s#/.*$##'); aws lambda update-function-configuration --function-name cts-verify-d5 --environment "Variables={CTS_RECEIPTS_TABLE=cts-receipts-d5,CTS_REGION=ap-southeast-2,CTS_TEAM=team-a}" --region ap-southeast-2 > /dev/null; aws lambda wait function-updated-v2 --function-name cts-verify-d5 --region ap-southeast-2; aws lambda update-function-configuration --function-name cts-publish-d5 --environment "Variables={CTS_RECEIPTS_TABLE=cts-receipts-d5,CTS_REGION=ap-southeast-2,CTS_TEAM=team-a,CTS_WEBHOOK_ALLOWLIST=$H}" --region ap-southeast-2 > /dev/null; aws lambda wait function-updated-v2 --function-name cts-publish-d5 --region ap-southeast-2; GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); aws lambda get-function-configuration --function-name cts-verify --region ap-southeast-2 --query Environment.Variables --output json > "$R/verify-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-publish --region ap-southeast-2 --query Environment.Variables --output json > "$R/publish-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-verify-d5 --region ap-southeast-2 --query Environment.Variables --output json > "$R/verify-d5-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-publish-d5 --region ap-southeast-2 --query Environment.Variables --output json > "$R/publish-d5-env.json" 2>&1; aws lambda get-function-url-config --function-name cts-receiver --region ap-southeast-2 --query FunctionUrl --output text > "$R/receiver-url.txt" 2>&1; for t in $(aws bedrock-agentcore-control list-gateway-targets --gateway-identifier "$GW" --region ap-southeast-2 --query "items[].targetId" --output text); do aws bedrock-agentcore-control get-gateway-target --gateway-identifier "$GW" --target-id "$t" --region ap-southeast-2 --query "{name:name,status:status,lambdaArn:targetConfiguration.mcp.lambda.lambdaArn}" --output json > "$R/target-$t.json" 2>&1; done; node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs restored "$R" "$M"
+M=/Users/logesh/.cts-d5-tmp/run-state; cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs retarget /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway/agentcore/agentcore.json prod && AWS_REGION=ap-southeast-2 agentcore build && AWS_REGION=ap-southeast-2 agentcore deploy; R=$(mktemp -d); U=$(aws lambda get-function-url-config --function-name cts-receiver --region ap-southeast-2 --query FunctionUrl --output text); H=$(printf '%s' "$U" | sed -E 's#^https://##; s#/.*$##'); aws lambda update-function-configuration --function-name cts-verify-d5 --environment "Variables={CTS_RECEIPTS_TABLE=cts-receipts-d5,CTS_REGION=ap-southeast-2,CTS_TEAM=team-a}" --region ap-southeast-2 > /dev/null; aws lambda wait function-updated-v2 --function-name cts-verify-d5 --region ap-southeast-2; aws lambda update-function-configuration --function-name cts-publish-d5 --environment "Variables={CTS_RECEIPTS_TABLE=cts-receipts-d5,CTS_REGION=ap-southeast-2,CTS_TEAM=team-a,CTS_WEBHOOK_ALLOWLIST=$H}" --region ap-southeast-2 > /dev/null; aws lambda wait function-updated-v2 --function-name cts-publish-d5 --region ap-southeast-2; GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); aws lambda get-function-configuration --function-name cts-verify --region ap-southeast-2 --query Environment.Variables --output json > "$R/verify-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-publish --region ap-southeast-2 --query Environment.Variables --output json > "$R/publish-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-verify-d5 --region ap-southeast-2 --query Environment.Variables --output json > "$R/verify-d5-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-publish-d5 --region ap-southeast-2 --query Environment.Variables --output json > "$R/publish-d5-env.json" 2>&1; aws lambda get-function-url-config --function-name cts-receiver --region ap-southeast-2 --query FunctionUrl --output text > "$R/receiver-url.txt" 2>&1; for t in $(aws bedrock-agentcore-control list-gateway-targets --gateway-identifier "$GW" --region ap-southeast-2 --query "items[].targetId" --output text); do aws bedrock-agentcore-control get-gateway-target --gateway-identifier "$GW" --target-id "$t" --region ap-southeast-2 --query "{name:name,status:status,lambdaArn:targetConfiguration.mcp.lambda.lambdaArn}" --output json > "$R/target-$t.json" 2>&1; done; node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs restored "$R" "$M"
 ```
 
 **D5.15 Credential cleanup (always run, even after a STOP; R4-m1, R5-M1, R6-M1).** Always deletes the CLI cache files holding a D5 role session. Then `d5.mjs finish` deletes the generated D5 config `/Users/logesh/.cts-d5-tmp/aws-config`, the run marker and their folder only when the marker says `restored` (D5.14 passed) or no marker exists (no run in progress, or D6a Gate 0 passed); while the marker says `active` it deletes nothing else and prints STOP: run D5.14 until it prints PASS (or D6a), then D5.15 again. The cache deletion covers only the CLI cache files holding a `cts-d5-tester` or `cts-agent-invoker` session (other profiles' cache files are left alone). It records `~/.aws/config`'s hash again in `home-config-after.sha256`, then prints STOP if the generated config still exists, if any evidence file is or contains an AWS config, if a D5 cache file remains, if `~/.aws/config` differs from its D5.2 hash, or if it carries a D5 profile. If D5 stopped before D5.2 wrote `home-config.sha256`, the hash check prints STOP with nothing to compare; that STOP is expected and harmless when the other checks passed. [UNVERIFIED: that the CLI cache JSON names the assumed-role ARN; it is the AssumeRole response the CLI caches. If the check prints STOP, list `~/.aws/cli/cache` and remove the D5 ones by hand.]
@@ -635,9 +636,12 @@ E=/Users/logesh/.kiro/crew/workspace/cleartosay/d5-evidence; C=/Users/logesh/.ct
 ## D6a. D5 teardown (run right after D5, before any Amplify step)
 
 D5.14 must have printed PASS first (gateway targets back on production). D6a is also the explicit way out of a D5 run that D5.14 cannot restore: the final Gate 0 PASS proves the targets are on production and every D5 artefact is gone, and removes the run marker `/Users/logesh/.cts-d5-tmp/run-state` (R6-M1); run D5.15 after it if the generated D5 config still exists. These
-are owner-run deletions of every D5 artefact: the three D5 functions, the D5
-receipts table (so no D5 receipt exists anywhere), the three D5 roles and the
-gateway role's D5 invoke policy (R4-B1).
+are owner-run deletions of every D5 artefact: the three D5 functions, their
+three CloudWatch log groups (deleting a Lambda leaves its log group behind;
+R7-m1), the D5 receipts table (so no D5 receipt exists anywhere), the four D5
+roles and the gateway role's D5 invoke policy (R4-B1). The D5 evidence the
+cases needed is already exported into `d5-evidence/`, so deleting the log
+groups loses nothing that is still needed.
 
 ```
 aws lambda delete-function --function-name cts-check-d5 --region ap-southeast-2
@@ -651,6 +655,23 @@ aws lambda delete-function --function-name cts-verify-d5 --region ap-southeast-2
 aws lambda delete-function --function-name cts-publish-d5 --region ap-southeast-2
 ```
 
+Delete the three D5 Lambda log groups (R7-m1). Each prints a
+`ResourceNotFoundException` instead if the function was never invoked and so
+has no group; that is harmless, and Gate 0 below reads each group back as not
+found either way.
+
+```
+aws logs delete-log-group --log-group-name /aws/lambda/cts-check-d5 --region ap-southeast-2
+```
+
+```
+aws logs delete-log-group --log-group-name /aws/lambda/cts-verify-d5 --region ap-southeast-2
+```
+
+```
+aws logs delete-log-group --log-group-name /aws/lambda/cts-publish-d5 --region ap-southeast-2
+```
+
 ```
 aws dynamodb delete-table --table-name cts-receipts-d5 --region ap-southeast-2 && aws dynamodb wait table-not-exists --table-name cts-receipts-d5 --region ap-southeast-2 && echo "OK: D5 table deleted"
 ```
@@ -660,11 +681,19 @@ aws iam delete-role-policy --role-name cts-gateway-role --policy-name cts-gatewa
 ```
 
 ```
-aws iam delete-role-policy --role-name cts-tools-d5-role --policy-name cts-tools-d5-inline
+aws iam delete-role-policy --role-name cts-verify-d5-role --policy-name cts-verify-d5-inline
 ```
 
 ```
-aws iam delete-role --role-name cts-tools-d5-role
+aws iam delete-role --role-name cts-verify-d5-role
+```
+
+```
+aws iam delete-role-policy --role-name cts-publish-d5-role --policy-name cts-publish-d5-inline
+```
+
+```
+aws iam delete-role --role-name cts-publish-d5-role
 ```
 
 ```
@@ -685,14 +714,14 @@ aws iam delete-role --role-name cts-d5-tester
 
 Gate 0: prove no D5 receipt is reachable. It reads back every D5 artefact as
 not found (the D5 table, `cts-check-d5`, `cts-verify-d5`, `cts-publish-d5`,
-the three D5 roles and the gateway role's D5 invoke policy; an access error is
-a STOP, never a pass), production `cts-check` with no D5 setting and the
+their three CloudWatch log groups, the four D5 roles and the gateway role's D5
+invoke policy; an access error is a STOP, never a pass), production `cts-check` with no D5 setting and the
 production table, both production tool Lambdas' environment and table name,
 and both gateway targets on production. This is the same command that opens
 `AMPLIFY-WIRING-TODO.md`:
 
 ```
-R=$(mktemp -d); for f in cts-check-d5 cts-verify-d5 cts-publish-d5; do aws lambda get-function --function-name "$f" --region ap-southeast-2 > "$R/gone-fn-$f.out" 2>&1; done; aws dynamodb describe-table --table-name cts-receipts-d5 --region ap-southeast-2 > "$R/gone-table-cts-receipts-d5.out" 2>&1; for r in cts-check-d5-role cts-tools-d5-role cts-d5-tester; do aws iam get-role --role-name "$r" > "$R/gone-role-$r.out" 2>&1; done; aws iam get-role-policy --role-name cts-gateway-role --policy-name cts-gateway-d5-invoke > "$R/gone-policy-cts-gateway-d5-invoke.out" 2>&1; aws lambda get-function-configuration --function-name cts-check --region ap-southeast-2 --query Environment.Variables --output json > "$R/check-env.json" 2>&1; GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); aws lambda get-function-configuration --function-name cts-verify --region ap-southeast-2 --query Environment.Variables --output json > "$R/verify-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-publish --region ap-southeast-2 --query Environment.Variables --output json > "$R/publish-env.json" 2>&1; aws lambda get-function-url-config --function-name cts-receiver --region ap-southeast-2 --query FunctionUrl --output text > "$R/receiver-url.txt" 2>&1; for t in $(aws bedrock-agentcore-control list-gateway-targets --gateway-identifier "$GW" --region ap-southeast-2 --query "items[].targetId" --output text); do aws bedrock-agentcore-control get-gateway-target --gateway-identifier "$GW" --target-id "$t" --region ap-southeast-2 --query "{name:name,status:status,lambdaArn:targetConfiguration.mcp.lambda.lambdaArn}" --output json > "$R/target-$t.json" 2>&1; done; node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs gate0 "$R" /Users/logesh/.cts-d5-tmp/run-state
+R=$(mktemp -d); for f in cts-check-d5 cts-verify-d5 cts-publish-d5; do aws lambda get-function --function-name "$f" --region ap-southeast-2 > "$R/gone-fn-$f.out" 2>&1; done; for g in cts-check-d5 cts-verify-d5 cts-publish-d5; do aws logs describe-log-streams --log-group-name "/aws/lambda/$g" --region ap-southeast-2 > "$R/gone-loggroup-$g.out" 2>&1; done; aws dynamodb describe-table --table-name cts-receipts-d5 --region ap-southeast-2 > "$R/gone-table-cts-receipts-d5.out" 2>&1; for r in cts-check-d5-role cts-verify-d5-role cts-publish-d5-role cts-d5-tester; do aws iam get-role --role-name "$r" > "$R/gone-role-$r.out" 2>&1; done; aws iam get-role-policy --role-name cts-gateway-role --policy-name cts-gateway-d5-invoke > "$R/gone-policy-cts-gateway-d5-invoke.out" 2>&1; aws lambda get-function-configuration --function-name cts-check --region ap-southeast-2 --query Environment.Variables --output json > "$R/check-env.json" 2>&1; GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); aws lambda get-function-configuration --function-name cts-verify --region ap-southeast-2 --query Environment.Variables --output json > "$R/verify-env.json" 2>&1; aws lambda get-function-configuration --function-name cts-publish --region ap-southeast-2 --query Environment.Variables --output json > "$R/publish-env.json" 2>&1; aws lambda get-function-url-config --function-name cts-receiver --region ap-southeast-2 --query FunctionUrl --output text > "$R/receiver-url.txt" 2>&1; for t in $(aws bedrock-agentcore-control list-gateway-targets --gateway-identifier "$GW" --region ap-southeast-2 --query "items[].targetId" --output text); do aws bedrock-agentcore-control get-gateway-target --gateway-identifier "$GW" --target-id "$t" --region ap-southeast-2 --query "{name:name,status:status,lambdaArn:targetConfiguration.mcp.lambda.lambdaArn}" --output json > "$R/target-$t.json" 2>&1; done; node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs gate0 "$R" /Users/logesh/.cts-d5-tmp/run-state
 ```
 
 ## D6. Full decommission (do NOT run during the build)
@@ -726,7 +755,7 @@ AWS quick start's cleanup: remove the declarations, then `deploy --yes` removes
 the now-empty stack). [UNVERIFIED: not run live.]
 
 ```
-cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && agentcore remove all --yes && agentcore deploy --yes
+cd /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/ctsgateway && AWS_REGION=ap-southeast-2 agentcore remove all --yes && AWS_REGION=ap-southeast-2 agentcore deploy --yes
 ```
 
 IAM role and inline-policy deletion is owner-run (`aws iam delete-role-policy`

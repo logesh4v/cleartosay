@@ -1,7 +1,8 @@
 // Lambda entrypoints for the DISPOSABLE D5 copies of the two gateway tools,
 // cts-verify-d5 and cts-publish-d5 (R4-B1 layer b). A separate bundle
-// (dist/toolsd5.mjs), separate functions and a separate role
-// (cts-tools-d5-role), created for D5 and deleted in D6a.
+// (dist/toolsd5.mjs), separate functions and separate roles mirroring
+// production (read-only cts-verify-d5-role, read/mark cts-publish-d5-role;
+// R7-m2), created for D5 and deleted in D6a.
 //
 // They run the same tool logic as production (toolHandlers.ts -> tools.ts) but
 // with two compile-time differences, neither of which an env setting can give

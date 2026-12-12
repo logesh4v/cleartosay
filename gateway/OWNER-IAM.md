@@ -17,24 +17,20 @@ never be attached.
 
 The account id (633898796092) is already filled into every file under
 `/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/` and the two
-`.cedar` templates. The default AWS CLI profile is used throughout. Everything
-is in Sydney.
+`.cedar` templates. The default AWS CLI profile is used throughout.
 
 ---
 
-**1. Point the AWS CLI at Sydney for this build.**
+**1. Region: everything is Sydney, without changing your CLI defaults (R7-M1).**
 
-```
-aws configure set region ap-southeast-2
-```
-
-Check it worked:
-
-```
-aws configure get region
-```
-
-It should print `ap-southeast-2`.
+This runbook never writes your shared AWS config, so your default Region is
+left exactly as it was. Every `aws` CLI call below and in `DEPLOY-PLAN.md`
+carries an explicit `--region ap-southeast-2`. The AgentCore CLI commands that
+would otherwise read the ambient Region are each prefixed with a
+process-scoped `AWS_REGION=ap-southeast-2` on that one command line, which sets
+the Region for that command only and is gone when it exits. Do not run
+`aws configure set region`: it would overwrite your default Region permanently
+and is deliberately absent here.
 
 ---
 
@@ -184,7 +180,7 @@ Check it worked:
 aws iam get-role-policy --role-name cts-check-role --policy-name cts-check-inline
 ```
 
-It should list `dynamodb:PutItem` and `dynamodb:GetItem` on `cts-receipts`, and the three `bedrock:InvokeModel` statements of the global cross-Region inference policy (the Sydney inference profile, the Sydney foundation model, and the region-less global foundation model), each bound to the Nova 2 Lite global profile.
+It should list `dynamodb:PutItem` on `cts-receipts` (no `dynamodb:GetItem`: cts-check only writes a fresh receipt and never reads one; R7-m2), and the three `bedrock:InvokeModel` statements of the global cross-Region inference policy (the Sydney inference profile, the Sydney foundation model, and the region-less global foundation model), each bound to the Nova 2 Lite global profile.
 
 Receipt-writer boundary (R3-m1): among the workload roles this build prepares, only `cts-check-role` (on `cts-receipts`) and, during D5 only, the disposable `cts-check-d5-role` from step 12 (on `cts-receipts-d5` only) hold `dynamodb:PutItem`, and cts-check's code is the only application path that calls it. Account administrators (such as an owner IAM user with `AdministratorAccess`) can also write the table or change IAM; they are trusted and outside the application threat model, so this file does not claim account-wide exclusivity.
 
@@ -216,41 +212,71 @@ Check it worked:
 aws iam get-role-policy --role-name cts-check-d5-role --policy-name cts-check-d5-inline
 ```
 
-It should list `dynamodb:PutItem` and `dynamodb:GetItem` on `cts-receipts-d5` (not `cts-receipts`) and logs on `/aws/lambda/cts-check-d5` only.
+It should list `dynamodb:PutItem` on `cts-receipts-d5` (not `cts-receipts`; no `dynamodb:GetItem`, R7-m2) and logs on `/aws/lambda/cts-check-d5` only.
 
 ---
 
-**13a. Create the disposable D5 tool-copy role (R4-B1).** It runs only `cts-verify-d5` and `cts-publish-d5`, the D5 copies of the two gateway tools that the gateway targets point at during D5. DEPLOY-PLAN D6a deletes it.
+**13a. Create the disposable D5 verify-copy role (R4-B1, R7-m2).** It runs only `cts-verify-d5`, the D5 copy of the read-only gateway verify tool. Like production `cts-verify-role` it is read-only: logs plus `dynamodb:GetItem`, no write and no receiver invoke. DEPLOY-PLAN D6a deletes it.
 
 ```
-aws iam create-role --role-name cts-tools-d5-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-tools-d5-lambda-trust.json
+aws iam create-role --role-name cts-verify-d5-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-verify-d5-lambda-trust.json
 ```
 
 Check it worked:
 
 ```
-aws iam get-role --role-name cts-tools-d5-role --query Role.Arn
+aws iam get-role --role-name cts-verify-d5-role --query Role.Arn
 ```
 
 ---
 
-**13b. Attach the D5 tool-copy permissions (their two log groups, read and conditional-mark a receipt in `cts-receipts-d5` only, invoke the receiver function URL; no PutItem).**
+**13b. Attach the D5 verify-copy permissions (its own log group, read a receipt in `cts-receipts-d5` only; no write, no receiver invoke).**
 
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-tools-d5-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-tools-d5-role --policy-name cts-tools-d5-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-verify-d5-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-verify-d5-role --policy-name cts-verify-d5-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 
 Check it worked:
 
 ```
-aws iam get-role-policy --role-name cts-tools-d5-role --policy-name cts-tools-d5-inline
+aws iam get-role-policy --role-name cts-verify-d5-role --policy-name cts-verify-d5-inline
 ```
 
-It should list `dynamodb:GetItem` and `dynamodb:UpdateItem` on `cts-receipts-d5` only, and the receiver invoke statements. There is no `dynamodb:PutItem`.
+It should list `dynamodb:GetItem` on `cts-receipts-d5` only, and logs on `/aws/lambda/cts-verify-d5`. There is no `dynamodb:UpdateItem`, no `dynamodb:PutItem` and no `lambda:InvokeFunction`.
 
 ---
 
-**13c. Let the gateway role invoke the D5 tool copies, as a separate inline policy that D6a deletes (R4-B1).** The production `cts-gateway-invoke` policy from step 3 is not changed.
+**13c. Create the disposable D5 publish-copy role (R4-B1, R7-m2).** It runs only `cts-publish-d5`, the D5 copy of the publish tool. Like production `cts-publish-role` it reads and conditional-marks a receipt and invokes the receiver; it never writes a receipt. DEPLOY-PLAN D6a deletes it.
+
+```
+aws iam create-role --role-name cts-publish-d5-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-publish-d5-lambda-trust.json
+```
+
+Check it worked:
+
+```
+aws iam get-role --role-name cts-publish-d5-role --query Role.Arn
+```
+
+---
+
+**13d. Attach the D5 publish-copy permissions (its own log group, read and conditional-mark a receipt in `cts-receipts-d5` only, invoke the receiver function URL; no PutItem).**
+
+```
+F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-publish-d5-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-publish-d5-role --policy-name cts-publish-d5-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+```
+
+Check it worked:
+
+```
+aws iam get-role-policy --role-name cts-publish-d5-role --policy-name cts-publish-d5-inline
+```
+
+It should list `dynamodb:GetItem` and `dynamodb:UpdateItem` on `cts-receipts-d5` only, logs on `/aws/lambda/cts-publish-d5`, and the receiver invoke statements. There is no `dynamodb:PutItem`.
+
+---
+
+**13e. Let the gateway role invoke the D5 tool copies, as a separate inline policy that D6a deletes (R4-B1).** The production `cts-gateway-invoke` policy from step 3 is not changed.
 
 ```
 F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-gateway-d5-invoke.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-gateway-role --policy-name cts-gateway-d5-invoke --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi

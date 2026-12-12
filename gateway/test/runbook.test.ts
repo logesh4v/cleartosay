@@ -187,11 +187,11 @@ test("R4-B1: D6a's last check and Amplify Gate 0 are the same no-D5-receipt-reac
   assert.equal(amp.length, 1);
   assert.equal(d6[0], amp[0]);
   assert.ok(d6[0].trim().endsWith('gate0 "$R" /Users/logesh/.cts-d5-tmp/run-state'), "Gate 0 PASS clears the D5 run marker (R6-M1)");
-  for (const s of ["cts-check-d5 cts-verify-d5 cts-publish-d5", "describe-table --table-name cts-receipts-d5", "cts-check-d5-role cts-tools-d5-role cts-d5-tester", "--policy-name cts-gateway-d5-invoke", "--function-name cts-check ", "--function-name cts-verify ", "--function-name cts-publish ", "get-gateway-target"]) {
+  for (const s of ["cts-check-d5 cts-verify-d5 cts-publish-d5", "describe-log-streams --log-group-name", "describe-table --table-name cts-receipts-d5", "cts-check-d5-role cts-verify-d5-role cts-publish-d5-role cts-d5-tester", "--policy-name cts-gateway-d5-invoke", "--function-name cts-check ", "--function-name cts-verify ", "--function-name cts-publish ", "get-gateway-target"]) {
     assert.ok(d6[0].includes(s), `gate reads ${s}`);
   }
   const md = read("DEPLOY-PLAN.md");
-  for (const del of ["delete-function --function-name cts-verify-d5", "delete-function --function-name cts-publish-d5", "delete-table --table-name cts-receipts-d5", "--policy-name cts-gateway-d5-invoke", "delete-role --role-name cts-tools-d5-role"]) {
+  for (const del of ["delete-function --function-name cts-verify-d5", "delete-function --function-name cts-publish-d5", "delete-log-group --log-group-name /aws/lambda/cts-check-d5", "delete-log-group --log-group-name /aws/lambda/cts-verify-d5", "delete-log-group --log-group-name /aws/lambda/cts-publish-d5", "delete-table --table-name cts-receipts-d5", "--policy-name cts-gateway-d5-invoke", "delete-role --role-name cts-verify-d5-role", "delete-role --role-name cts-publish-d5-role"]) {
     assert.ok(md.includes(del), `D6a deletes: ${del}`);
   }
 });
@@ -224,4 +224,42 @@ test("R6-m2: no runbook asks for keys to be added; D5 fails closed unless defaul
   assert.ok(d50.includes(check) && d50.indexOf(check) < d50.indexOf(" begin "), "the source check runs before the marker or any change");
   for (const b of bs) assert.ok(!/aws_access_key_id|>>? ?~\/\.aws\/credentials|aws configure set/.test(b), `no block writes credentials: ${b.slice(0, 80)}`);
   assert.ok(/existing compatible source profile/.test(read("DEPLOY-PLAN.md")));
+});
+
+test("R7-M1: no runbook writes the owner's shared AWS config, and every ambient-Region AgentCore command is process-scoped", () => {
+  for (const doc of DOCS) {
+    for (const b of blocks(read(doc))) {
+      assert.ok(!/aws configure set\b/.test(b), `${doc}: aws configure set mutates the shared config: ${b.slice(0, 80)}`);
+      assert.ok(!/(?:>>?|tee|cp|mv|ditto|rsync)\s+[^|;&]*~\/\.aws\/(?:config|credentials)\b/.test(b), `${doc}: writes the owner's ~/.aws config/credentials: ${b.slice(0, 120)}`);
+      assert.ok(!/>>?\s*~\/\.aws\/(?:config|credentials)\b/.test(b), `${doc}: redirects into the owner's ~/.aws config/credentials: ${b.slice(0, 120)}`);
+    }
+  }
+  // AgentCore commands that rely on the ambient Region (everything but
+  // `gateway invoke`, which carries explicit --region) must be prefixed with a
+  // process-scoped AWS_REGION, never a persistent `aws configure set region`.
+  for (const b of blocks(read("DEPLOY-PLAN.md"))) {
+    for (const m of b.matchAll(/agentcore (build|deploy|add|create|status|remove)\b/g)) {
+      const pre = b.slice(Math.max(0, m.index! - 26), m.index!);
+      assert.ok(pre.endsWith("AWS_REGION=ap-southeast-2 "), `agentcore ${m[1]} lacks a process-scoped Region near: ${b.slice(Math.max(0, m.index! - 10), m.index! + 40)}`);
+    }
+  }
+});
+
+test("R7-m2: receipt-writer roles never read; the D5 verify copy is read-only and the publish copy keeps update + receiver", () => {
+  const perm = (f: string) => JSON.parse(read(`iam/${f}`));
+  const actions = (j: any) => j.Statement.flatMap((s: any) => (Array.isArray(s.Action) ? s.Action : [s.Action]));
+  for (const f of ["cts-check-lambda-perms.json", "cts-check-d5-lambda-perms.json"]) {
+    const a = actions(perm(f));
+    assert.ok(a.includes("dynamodb:PutItem"), `${f} still writes a receipt`);
+    assert.ok(!a.includes("dynamodb:GetItem"), `${f} must not hold dynamodb:GetItem (the writer never reads)`);
+  }
+  const v = actions(perm("cts-verify-d5-lambda-perms.json"));
+  assert.deepEqual(v.filter((x: string) => x.startsWith("dynamodb:")).sort(), ["dynamodb:GetItem"], "cts-verify-d5 is read-only");
+  assert.ok(!v.some((x: string) => x.startsWith("lambda:")), "cts-verify-d5 has no receiver invoke");
+  const p = actions(perm("cts-publish-d5-lambda-perms.json"));
+  assert.deepEqual(p.filter((x: string) => x.startsWith("dynamodb:")).sort(), ["dynamodb:GetItem", "dynamodb:UpdateItem"], "cts-publish-d5 reads and marks");
+  assert.ok(p.includes("lambda:InvokeFunctionUrl") && p.includes("lambda:InvokeFunction"), "cts-publish-d5 invokes the receiver");
+  assert.ok(!p.includes("dynamodb:PutItem"), "cts-publish-d5 cannot mint a receipt");
+  assert.ok(!existsSync(join(GW, "iam/cts-tools-d5-lambda-perms.json")), "the shared D5 tool perms file is removed");
+  assert.ok(!existsSync(join(GW, "iam/cts-tools-d5-lambda-trust.json")), "the shared D5 tool trust file is removed");
 });
