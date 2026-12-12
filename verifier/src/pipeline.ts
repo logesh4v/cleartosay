@@ -1606,6 +1606,28 @@ function nounRole(text: string, sp: Span, toks: Tok[]): NounRole {
   return { det: "NONE", noun: slice };
 }
 
+// REDTEAM36: the identity surface of an entity role is the determiner+name
+// surface the proper-name guard validated, independent of where the extractor
+// drew the role span. Round 35 restored the complete alias only when the
+// determiner sat INSIDE the span; a determiner left just outside it (detRange)
+// still collapsed "the north desk"/"our north desk"/bare "north desk" into one
+// bare id. This decides the identity surface once, from the validated text, so
+// every role (subject, object, recipient, topic) resolves identity the same way
+// whether the determiner is inside or adjacent to the span. If the full
+// determiner-led surface is a configured alias, that full surface is the
+// identity (entityIdentity resolves it as that alias); otherwise the bare span
+// is the identity surface and the leading determiner stays plain grammar (the
+// round-35 no-regime ruling), covered by the caller via nr.detRange. entityIdentity
+// folds the lead determiner's case, so the adjacent determiner's own case is
+// immaterial here.
+function identitySurface(text: string, sp: Span, nr: NounRole, policy: Policy): string {
+  const spanText = text.slice(sp.start, sp.end).trim();
+  if (!nr.detRange) return spanText; // any determiner is already inside the span
+  const det = text.slice(nr.detRange[0], nr.detRange[1]);
+  const full = `${det} ${spanText}`;
+  return Object.hasOwn(policy.aliases, full.toLowerCase()) ? full : spanText;
+}
+
 // REDTEAM34 fix B: a determiner before a DECLARED proper entity (a configured
 // alias that is not declared common and has a declared form in
 // Policy.properForms) is not grammar to strip. It is valid only when the
@@ -2487,9 +2509,17 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   }
 
   // subject (an implied subject is THIS_EVENT and nothing else)
+  const toks = tokensOf(text);
   let subjRes: SubjectRes = { canonical: "THIS_EVENT" };
   // REDTEAM17: identity takes no clause position (entityIdentity)
-  if (roles.subject) subjRes = resolveSubject(roles.subject, policy);
+  // REDTEAM36: the subject identity is resolved from the validated identity
+  // surface, so a determiner left just outside the subject span ("The" before
+  // "North Desk") selects the complete configured alias instead of the bare id.
+  if (roles.subject) {
+    const ssp = sc.list.find((n) => n.role === "subject")?.span;
+    const surf = ssp ? identitySurface(text, ssp, nounRole(text, ssp, toks), policy) : roles.subject;
+    subjRes = resolveSubject(surf, policy);
+  }
   if (subjRes.pronoun) return { ...base, kind: "hold", reason: "pronoun subject" };
   if (subjRes.ambiguous) return { ...base, kind: "hold", reason: "ambiguous alias" };
   const subjectKey = subjRes.canonical;
@@ -2673,27 +2703,28 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     .sort();
 
   // Positional coverage: own role spans, typed determiners and link material.
-  const toks = tokensOf(text);
   // REDTEAM34 fix B: before any determiner is typed or stripped
   const pd = properDeterminer(text, sc.list, toks, policy);
   if (pd) return { ...base, subjectKey, kind: "hold", reason: pd };
   const covered: Array<[number, number]> = sc.list.map((n) => [n.span.start, n.span.end]);
   const quant: string[] = [];
   const spanOf = (role: string) => sc.list.find((n) => n.role === role)?.span;
-  const nounOf = (role: string): NounRole | null => {
-    const sp = spanOf(role);
-    if (!sp) return null;
+  // REDTEAM35/36 cause 1: the identity noun is the validated determiner+name
+  // surface, so a determiner-led declared alias keeps its own canonical id in
+  // every entity role ("The North Desk" => north-the, "Our North Desk" =>
+  // north-our) whether the determiner is inside the span or left just outside
+  // it, instead of collapsing to the bare name. The quantifier (nr.det) is
+  // unchanged, so quant comparison is untouched. One span-level helper so the
+  // adjacent-determiner coverage uses the single consume site below, shared by
+  // object, recipient and (via the topic loop) topic spans alike.
+  const nounOfSpan = (sp: Span): NounRole => {
     const nr = nounRole(text, sp, toks);
     if (nr.detRange) covered.push(nr.detRange);
-    // REDTEAM35 cause 1: when the whole role span is itself a configured alias,
-    // the identity noun is the complete form (determiner included), so a
-    // determiner-led declared alias keeps its own canonical id in object and
-    // recipient roles ("The North Desk" => north-the, "Our North Desk" =>
-    // north-our) instead of collapsing to the bare name. The quantifier
-    // (nr.det) is unchanged, so quant comparison is untouched.
-    const full = text.slice(sp.start, sp.end).trim();
-    if (full && !nr.detRange && Object.hasOwn(policy.aliases, full.toLowerCase())) return { ...nr, noun: full };
-    return nr;
+    return { ...nr, noun: identitySurface(text, sp, nr, policy) };
+  };
+  const nounOf = (role: string): NounRole | null => {
+    const sp = spanOf(role);
+    return sp ? nounOfSpan(sp) : null;
   };
   const subjNoun = nounOf("subject");
   if (subjNoun && STRONG_QUANT.has(subjNoun.det)) quant.push(`subject:${subjNoun.det}`);
@@ -2701,6 +2732,19 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (objNoun) quant.push(`object:${objNoun.det}`);
   const recNoun = sc.reflexive ? null : nounOf("recipient");
   if (recNoun) quant.push(`recipient:${recNoun.det}`);
+  // REDTEAM36: topics do not pass through nounOf, so give each topic the same
+  // span-level identity rule and the same adjacent-determiner coverage. A
+  // determiner just outside a topic span is otherwise left uncovered (holding a
+  // correct "The summit covers Our North Desk.", RT36-R08/R16) while two
+  // configured aliases collapse to one bare id. Topic spans are listed in
+  // roles.topics order, so index i aligns; the entityIdentity call below reads
+  // the remapped roles.topics, leaving the invariants15 source-scan line as is.
+  if (roles.topics) {
+    const topicSpans = sc.list.filter((n) => n.role === "topics").map((n) => n.span);
+    if (topicSpans.length === roles.topics.length) {
+      roles.topics = roles.topics.map((_t, i) => nounOfSpan(topicSpans[i]).noun);
+    }
+  }
   if (relationId === "STATUS" && roles.status && !roles.relationVerb) {
     const ss = spanOf("subject"), sts = spanOf("status");
     const m = ss && sts && ss.end <= sts.start ? STATUS_COPULA_GAP.exec(text.slice(ss.end, sts.start)) : null;
