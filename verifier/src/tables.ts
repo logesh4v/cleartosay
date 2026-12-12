@@ -142,6 +142,14 @@ export const MODALITY_CUES: Record<string, Modality> = {
   // separate NEGATION_CUES slot ("Entry cannot be free" != "Entry is not free").
   cannot: "CAN",
   "can't": "CAN",
+  // REDTEAM28 fix C: closed negative modal contractions keep their modal; the
+  // "n't" is the separate NEGATION_CUES slot ("Entry shouldn't be free" ==
+  // "Entry should not be free"). "won't" is WILL: FUTURE tense (FUTURE_AUX).
+  "shouldn't": "SHOULD",
+  "couldn't": "COULD",
+  "wouldn't": "WOULD",
+  "mustn't": "MUST",
+  "mightn't": "MIGHT",
   "plans to": "PLANNED",
   planned: "PLANNED",
   expected: "EXPECTED",
@@ -155,7 +163,8 @@ export const MODALITY_CUES: Record<string, Modality> = {
 
 // Tense auxiliaries. These are NEVER function words (Sol V3 B1, Opus V3 M2).
 export const PAST_AUX = ["was", "were", "had"];
-export const FUTURE_AUX = ["will", "shall", "is going to", "going to"];
+// REDTEAM28 fix C: "won't" is the negative contraction of WILL.
+export const FUTURE_AUX = ["will", "shall", "is going to", "going to", "won't"];
 
 // Scope / authority quantifier tags. target-bearing tags can bind >1 role.
 export const AUTHORITY_CUES: { phrase: string; tag: string; defaultTarget?: string }[] = [
@@ -413,6 +422,8 @@ export const EVENT_VOCAB = new Set([
   // REDTEAM27 fix C: chain adverbs ("will certainly be") are compared residue,
   // matched exactly against the source; they never prove the bare fact.
   "certainly", "definitely", "also",
+  // REDTEAM28 fix C: "will probably be" is the same exact compared residue
+  "probably",
   "ticket", "tickets", "livestream",
   // REDTEAM4: material-link nouns (slides, recording, agenda, form ...) are NO
   // LONGER skipped here. They are part of link identity (pipeline.ts

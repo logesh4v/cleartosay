@@ -150,6 +150,9 @@ function findModality(text: string): { modality: Modality; phrase: string } | nu
 
 function findTense(text: string, relationVerb: string): Tense {
   const low = text.toLowerCase();
+  // REDTEAM28 fix A: the copula of "going to" keeps its own tense; licensedBe
+  // has already required exactly one agreeing copula before it.
+  if (/\b(was|were)\s+(not\s+)?going to\b/.test(low)) return "PAST_FUTURE";
   if (FUTURE_AUX.some((a) => hasWord(low, a))) return "FUTURE";
   const presentCopula = /\b(is|are|am)\b/.test(low);
   const pastAux = PAST_AUX.some((a) => hasWord(low, a));
@@ -827,11 +830,28 @@ const NEG_BE_LICENSORS: ReadonlySet<string> = new Set(["cannot", "can't"]);
 // never proves the bare fact ("Entry will certainly be free" != "Entry will
 // be free").
 const CHAIN_ADVERBS: ReadonlySet<string> = new Set(["certainly", "still", "definitely", "also"]);
+// REDTEAM28 fix C: "probably" joins the same closed chain-adverb position
+// (EVENT_VOCAB residue, exact match, never proof of the bare fact).
+const isChainAdverb = (w: string | undefined) => !!w && (CHAIN_ADVERBS.has(w) || w === "probably");
+// REDTEAM28 fix C: a closed list of negative modal contractions. Each is read
+// as its modal plus "not" before any chain is validated ("won't be" is
+// "will not be"); the n't stays the NEGATION_CUES slot and the modal its
+// MODALITY_CUES / FUTURE_AUX slot. "can't" keeps its round-27 licensor.
+const NEG_MODAL_CONTRACTIONS: Readonly<Record<string, string>> = {
+  "won't": "will", "shouldn't": "should", "couldn't": "could", "wouldn't": "would", "mustn't": "must", "mightn't": "might",
+};
 // REDTEAM27 fix B: every word that can sit in an auxiliary chain. A maximal
 // run of these (outside entity and link spans) is parsed as written.
-const CHAIN_WORDS: ReadonlySet<string> = new Set([...BE_LICENSORS, ...NEG_BE_LICENSORS, ...CHAIN_ADVERBS,
+const CHAIN_WORDS: ReadonlySet<string> = new Set([...BE_LICENSORS, ...NEG_BE_LICENSORS, ...CHAIN_ADVERBS, "probably",
+  ...Object.keys(NEG_MODAL_CONTRACTIONS),
   "not", "never", "is", "are", "am", "was", "were", "going", "to", "do", "does", "did", "has", "have", "had", "be"]);
 const COPULA_FINITE: ReadonlySet<string> = new Set(["is", "are", "am", "was", "were"]);
+// REDTEAM28 fix A: the copula a third-person subject of each number takes.
+// "am" agrees with no explicit subject (first-person subjects HOLD earlier).
+const COPULA_NUMBER: Readonly<Record<string, "sg" | "pl">> = { is: "sg", was: "sg", are: "pl", were: "pl" };
+// A chain token as written, contractions expanded to modal + "not".
+const chainTokens = (low: string): string[] =>
+  Object.hasOwn(NEG_MODAL_CONTRACTIONS, low) ? [NEG_MODAL_CONTRACTIONS[low], "not"] : [low];
 // One modal/future construction: a modal, cannot/can't, or "going to".
 function chainConstructions(run: string[]): number {
   let n = 0;
@@ -842,15 +862,18 @@ function chainConstructions(run: string[]): number {
   return n;
 }
 // The closed chain grammar before base-form "be", read exactly as written:
-//   MODAL [not | ADV]  |  cannot | can't  |  [COPULA] [not] going to [not]
+//   MODAL [not | never | ADV]  |  cannot | can't  |  COPULA [not] going to [not]
 // An adverb never combines with negation (no "will not certainly" vs
 // "certainly will not" scope question) and never precedes the modal.
+// REDTEAM28 fix A: the finite copula before "going to" is required, once.
+// REDTEAM28 fix C: "never" sits where "not" may ("can never be").
 function auxChainOk(chain: string[]): boolean {
   const [a, b] = chain;
-  if (BE_LICENSORS.has(a)) return chain.length === 1 || (chain.length === 2 && (b === "not" || CHAIN_ADVERBS.has(b)));
+  if (BE_LICENSORS.has(a)) return chain.length === 1 || (chain.length === 2 && (b === "not" || b === "never" || isChainAdverb(b)));
   if (NEG_BE_LICENSORS.has(a)) return chain.length === 1;
   let k = 0;
-  if (COPULA_FINITE.has(chain[k])) k++;
+  if (!COPULA_FINITE.has(chain[k])) return false;
+  k++;
   if (chain[k] === "not") k++;
   if (chain[k] !== "going" || chain[k + 1] !== "to") return false;
   k += 2;
@@ -864,24 +887,72 @@ function auxChainOk(chain: string[]): boolean {
 // must be exactly one licensed chain ending in that one "be".
 function licensedBe(text: string, sc: SpanCheck): boolean {
   const subject = sc.list.find((n) => n.role === "subject")?.span;
-  if (!subject) return true; // subjectless clauses have their own fragment grammar
   const named = sc.list.filter((n) => ENTITY_ROLES.has(n.role) || n.role === "link").map((n) => n.span);
+  // REDTEAM28 fix C: "probably" is a hedge everywhere except the one chain
+  // position "MODAL probably be" (RT23-E28 "Entry probably costs" HOLDs).
+  const hedges = tokensOf(text).filter((t) => t.low === "probably" && !named.some((sp) => t.start < sp.end && sp.start < t.end)).length;
+  if (!subject) return hedges === 0; // subjectless clauses have their own fragment grammar
   const runs: string[][] = [];
   let run: string[] = [];
+  // REDTEAM28 fix B: the ONE auxiliary region is every token (outside entity
+  // and link spans) from the subject span to the first predicate role span
+  // after it, whatever the token is. "and", "or", "for", "now", "the" and
+  // "previously" are inside the region, so they cannot split it into runs.
+  const after = sc.list.filter((n) => n.role !== "subject" && n.span.start >= subject.end).map((n) => n.span.start);
+  const predStart = after.length ? Math.min(...after) : -1;
+  const region: string[] = [];
   for (const t of tokensOf(text)) {
     if (t.start < subject.end) continue;
     const inName = named.some((sp) => t.start < sp.end && sp.start < t.end);
-    if (!inName && CHAIN_WORDS.has(t.low)) { run.push(t.low); continue; }
+    if (!inName && predStart >= 0 && t.start < predStart) region.push(...chainTokens(t.low));
+    if (!inName && CHAIN_WORDS.has(t.low)) { run.push(...chainTokens(t.low)); continue; }
     if (run.length) runs.push(run);
     run = [];
   }
   if (run.length) runs.push(run);
+  let licensedHedges = 0;
   for (const r of runs) {
     if (chainConstructions(r) > 1) return false;
     if (!r.includes("be")) continue;
     if (r.indexOf("be") !== r.length - 1 || !auxChainOk(r.slice(0, -1))) return false;
+    if (r[1] === "probably") licensedHedges++;
   }
-  return true;
+  if (licensedHedges !== hedges) return false;
+  return auxRegionOk(region, subjectNumber(text, subject));
+}
+
+// REDTEAM28 fix B: one complete auxiliary region holds at most one modal or
+// future construction, for every frame ("Hall A will and will hold", "Asha
+// shall for shall replace", "Entry will now will be" HOLD).
+// REDTEAM28 fix A: a "going to" in the region needs exactly one finite copula
+// in the region, directly before it (or before "not going to"), agreeing in
+// number with the explicit subject ("Entry going to", "Entry are going to",
+// "Participants is going to" HOLD).
+function auxRegionOk(region: string[], num: "sg" | "pl" | null): boolean {
+  if (chainConstructions(region) > 1) return false;
+  const g = region.findIndex((w, k) => w === "going" && region[k + 1] === "to");
+  if (g < 0) return true;
+  const cops = region.filter((w) => COPULA_FINITE.has(w));
+  const cop = region[g - 1] === "not" ? region[g - 2] : region[g - 1];
+  if (cops.length !== 1 || cop !== cops[0]) return false;
+  return num !== null && COPULA_NUMBER[cop] === num;
+}
+
+// REDTEAM28 fix A: the explicit subject's number, from its head word. A head
+// in the closed NOUN_NUMBER table takes that number; a capitalised head or a
+// name id ("Hall A", "Kiro", "Acme Inc.") is a singular name; anything else
+// (an unlisted lower-case or ambiguous noun) is unknown and agrees with no
+// copula. shortcut: names are taken as singular; upgrade to a per-policy
+// number for plural names when admins configure one.
+function subjectNumber(text: string, subject: Span): "sg" | "pl" | null {
+  const words = tokensOf(text.slice(subject.start, subject.end));
+  const head = words[words.length - 1];
+  if (!head) return null;
+  const n = NOUN_NUMBER[head.low];
+  if (n === "sg" || n === "pl") return n;
+  if (n === "ambiguous") return null;
+  const raw = text.slice(subject.start + head.start, subject.start + head.end);
+  return /^[\p{Lu}\p{N}]/u.test(raw) ? "sg" : null;
 }
 
 // REDTEAM23 invariant 1: an explicit noun followed ONLY by vocative
@@ -1575,6 +1646,10 @@ function leftoverCheck(
   const toks = tokensOf(text);
   const ranges: Array<[number, number]> = [...covered];
   const low = text.toLowerCase();
+  // REDTEAM28 fix B: each consumed cue explains ONE occurrence, the first
+  // whole-word one that no role span already covers. A repeated cue word
+  // ("will ... will", "not ... not") leaves its second copy uncovered, so it
+  // can never be discarded by the first copy's typed slot.
   for (const p of consumedCuePhrases) {
     const ph = p.trim().toLowerCase();
     if (!ph) continue;
@@ -1583,8 +1658,11 @@ function leftoverCheck(
       const i = low.indexOf(ph, from);
       if (i < 0) break;
       const j = i + ph.length;
-      if (!(isWordCh(ph[0]) && isWordCh(low[i - 1])) && !(isWordCh(ph[ph.length - 1]) && isWordCh(low[j]))) ranges.push([i, j]);
       from = i + 1;
+      if ((isWordCh(ph[0]) && isWordCh(low[i - 1])) || (isWordCh(ph[ph.length - 1]) && isWordCh(low[j]))) continue;
+      if (covered.some(([s, e]) => i >= s && j <= e)) continue;
+      ranges.push([i, j]);
+      break;
     }
   }
 

@@ -25,7 +25,9 @@ export type Comparator =
   | "NEAR_BELOW"
   | "RANGE";
 
-export type Tense = "PAST" | "PRESENT" | "FUTURE";
+// REDTEAM28 fix A: PAST_FUTURE is "was/were going to" (future seen from the
+// past). It is its own compared value: never FUTURE, never plain PAST.
+export type Tense = "PAST" | "PRESENT" | "FUTURE" | "PAST_FUTURE";
 
 export type Modality =
   | "REALIS"
