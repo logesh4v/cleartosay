@@ -2256,6 +2256,13 @@ function leftoverCheck(
   // whole-word one that no role span already covers. A repeated cue word
   // ("will ... will", "not ... not") leaves its second copy uncovered, so it
   // can never be discarded by the first copy's typed slot.
+  // REDTEAM37 fix: one token, one consumer. When the first whole-word
+  // occurrence of a consumed cue is ALREADY inside another consume site (a
+  // typed role span such as a status cue "free"/"open"/"full"/"cancelled"/
+  // "confirmed"/"included"), the cue is already explained there, so the walk
+  // stops (break) rather than skipping on (continue) to swallow a duplicate
+  // copy outside that span. So "Entry is free free." keeps the second "free"
+  // uncovered and HOLDs instead of collapsing into "Entry is free.".
   for (const p of consumedCuePhrases) {
     const ph = p.trim().toLowerCase();
     if (!ph) continue;
@@ -2266,7 +2273,7 @@ function leftoverCheck(
       const j = i + ph.length;
       from = i + 1;
       if ((isWordCh(ph[0]) && isWordCh(low[i - 1])) || (isWordCh(ph[ph.length - 1]) && isWordCh(low[j]))) continue;
-      if (covered.some(([s, e]) => i >= s && j <= e)) continue;
+      if (covered.some(([s, e]) => i >= s && j <= e)) break;
       ranges.push([i, j]);
       break;
     }
