@@ -84,6 +84,9 @@ export interface Slots {
   // Compared exactly; only ever narrows a match (REDTEAM6 invariant 3).
   residue?: string[];
   eventId?: string; // event scope, or ORG_WIDE
+  // REDTEAM29: subject-verb agreement of the finite verb ("=sg", "?pl",
+  // "!is"; pipeline.ts finiteAgreement). Only ever narrows a match.
+  finite?: string;
 }
 
 export interface SourceFact {

@@ -41,6 +41,10 @@ export interface Policy {
   // with no declared form (or written any other way) keeps the exact
   // per-alias identity. A form whose lower case is not its key is ignored.
   properForms?: Record<string, string>;
+  // REDTEAM29: canonical entity id -> grammatical number, declared by the
+  // admin ("devops-ninjas" => "pl"). The only source of number for a name the
+  // closed noun table does not list; nothing is inferred from capitals.
+  entityNumber?: Record<string, "sg" | "pl">;
 }
 
 // Subordinators that introduce a compared condition rather than a hard HOLD.
@@ -686,6 +690,10 @@ interface SpanCheck {
   list: NamedSpan[];
   implied: boolean; // subject implied (THIS_EVENT only)
   reflexive: boolean; // recipient is the subject span itself
+  // REDTEAM29: the grammatical (surface) subject span, the anchor of the
+  // auxiliary region and of subject-verb agreement. In the F7 agent passive
+  // it is the object span ("Meena is replaced by Asha"), never the agent.
+  surface?: Span;
 }
 // Frames whose schema has an implied THIS_EVENT subject: a bare date (F4),
 // place (F5), topic enumeration (F10), link (F11) or fragment (F12). A verb
@@ -737,7 +745,8 @@ function checkSpans(text: string, spans: RoleSpans | undefined, frame?: string, 
     topics: spans.topics?.map((s) => text.slice(s.start, s.end)),
     context: spans.context?.map((s) => text.slice(s.start, s.end)),
   };
-  return { ok: true, roles, list, implied, reflexive };
+  const surface = frame === "F7" ? (spans.object as Span | undefined) : implied ? undefined : (spans.subject as Span);
+  return { ok: true, roles, list, implied, reflexive, surface };
 }
 
 // Interrogative force by inversion. Only tokens OUTSIDE every role span count,
@@ -846,9 +855,6 @@ const CHAIN_WORDS: ReadonlySet<string> = new Set([...BE_LICENSORS, ...NEG_BE_LIC
   ...Object.keys(NEG_MODAL_CONTRACTIONS),
   "not", "never", "is", "are", "am", "was", "were", "going", "to", "do", "does", "did", "has", "have", "had", "be"]);
 const COPULA_FINITE: ReadonlySet<string> = new Set(["is", "are", "am", "was", "were"]);
-// REDTEAM28 fix A: the copula a third-person subject of each number takes.
-// "am" agrees with no explicit subject (first-person subjects HOLD earlier).
-const COPULA_NUMBER: Readonly<Record<string, "sg" | "pl">> = { is: "sg", was: "sg", are: "pl", were: "pl" };
 // A chain token as written, contractions expanded to modal + "not".
 const chainTokens = (low: string): string[] =>
   Object.hasOwn(NEG_MODAL_CONTRACTIONS, low) ? [NEG_MODAL_CONTRACTIONS[low], "not"] : [low];
@@ -886,7 +892,8 @@ function auxChainOk(chain: string[]): boolean {
 // will", "will can" HOLD with or without "be"), and a run containing "be"
 // must be exactly one licensed chain ending in that one "be".
 function licensedBe(text: string, sc: SpanCheck): boolean {
-  const subject = sc.list.find((n) => n.role === "subject")?.span;
+  // REDTEAM29: the region runs from the surface subject (F7: the object span)
+  const subject = sc.surface;
   const named = sc.list.filter((n) => ENTITY_ROLES.has(n.role) || n.role === "link").map((n) => n.span);
   // REDTEAM28 fix C: "probably" is a hedge everywhere except the one chain
   // position "MODAL probably be" (RT23-E28 "Entry probably costs" HOLDs).
@@ -898,13 +905,10 @@ function licensedBe(text: string, sc: SpanCheck): boolean {
   // and link spans) from the subject span to the first predicate role span
   // after it, whatever the token is. "and", "or", "for", "now", "the" and
   // "previously" are inside the region, so they cannot split it into runs.
-  const after = sc.list.filter((n) => n.role !== "subject" && n.span.start >= subject.end).map((n) => n.span.start);
-  const predStart = after.length ? Math.min(...after) : -1;
-  const region: string[] = [];
+  const region = auxRegion(text, sc, subject);
   for (const t of tokensOf(text)) {
     if (t.start < subject.end) continue;
     const inName = named.some((sp) => t.start < sp.end && sp.start < t.end);
-    if (!inName && predStart >= 0 && t.start < predStart) region.push(...chainTokens(t.low));
     if (!inName && CHAIN_WORDS.has(t.low)) { run.push(...chainTokens(t.low)); continue; }
     if (run.length) runs.push(run);
     run = [];
@@ -935,24 +939,133 @@ function auxRegionOk(region: string[], num: "sg" | "pl" | null): boolean {
   const cops = region.filter((w) => COPULA_FINITE.has(w));
   const cop = region[g - 1] === "not" ? region[g - 2] : region[g - 1];
   if (cops.length !== 1 || cop !== cops[0]) return false;
-  return num !== null && COPULA_NUMBER[cop] === num;
+  return agrees(cop, num);
 }
 
-// REDTEAM28 fix A: the explicit subject's number, from its head word. A head
-// in the closed NOUN_NUMBER table takes that number; a capitalised head or a
-// name id ("Hall A", "Kiro", "Acme Inc.") is a singular name; anything else
-// (an unlisted lower-case or ambiguous noun) is unknown and agrees with no
-// copula. shortcut: names are taken as singular; upgrade to a per-policy
-// number for plural names when admins configure one.
+// REDTEAM28 fix B / REDTEAM29: the ONE auxiliary region, every token (outside
+// entity and link spans, contractions expanded) from the end of the surface
+// subject span to the first role span after it.
+function auxRegion(text: string, sc: SpanCheck, subject: Span, skip: readonly { start: number; end: number }[] = []): string[] {
+  const named = sc.list.filter((n) => ENTITY_ROLES.has(n.role) || n.role === "link").map((n) => n.span);
+  const after = sc.list.filter((n) => n.span.start >= subject.end).map((n) => n.span.start);
+  const predStart = after.length ? Math.min(...after) : -1;
+  const region: string[] = [];
+  for (const t of tokensOf(text)) {
+    if (t.start < subject.end || predStart < 0 || t.start >= predStart) continue;
+    if (named.some((sp) => t.start < sp.end && sp.start < t.end)) continue;
+    if (skip.some((x) => t.start >= x.start && t.end <= x.end)) continue;
+    region.push(...chainTokens(t.low));
+  }
+  return region;
+}
+
+// REDTEAM29: the explicit subject's grammatical number, from the closed noun
+// table only (antecedent: NOUN_NUMBER, or a closed name head plus id, "Hall
+// A"). No spelling or capitalisation guess: an unlisted or ambiguous head
+// ("Asha", "The DevOps Ninjas", "badges") is unknown (null), and then the
+// finite verb is compared to the source's exactly (finiteAgreement).
+// shortcut: the policy cannot yet declare a proper name's number; add a
+// declared number to Policy when admins need plural names to agree.
 function subjectNumber(text: string, subject: Span): "sg" | "pl" | null {
-  const words = tokensOf(text.slice(subject.start, subject.end));
-  const head = words[words.length - 1];
-  if (!head) return null;
-  const n = NOUN_NUMBER[head.low];
-  if (n === "sg" || n === "pl") return n;
-  if (n === "ambiguous") return null;
-  const raw = text.slice(subject.start + head.start, subject.start + head.end);
-  return /^[\p{Lu}\p{N}]/u.test(raw) ? "sg" : null;
+  return antecedent(text, subject)?.num ?? null;
+}
+// REDTEAM29: the admin-declared number of a configured entity (Policy
+// entityNumber), read through the one entity-identity function.
+function declaredNumber(surface: string, policy: Policy): "sg" | "pl" | null {
+  const ent = entityIdentity(surface, policy);
+  if (ent.ambiguous || !Object.hasOwn(policy.entityNumber ?? {}, ent.base)) return null;
+  const n = policy.entityNumber![ent.base];
+  return n === "sg" || n === "pl" ? n : null;
+}
+
+// REDTEAM29: the number a finite verb form marks. Closed auxiliaries and
+// copulas by table; modals and "did"/"had" agree with any number; a relation
+// verb is base/plural when its -s form is also listed ("replace" ->
+// "replaces"), third-person singular when it ends in -s and its base is
+// listed or it is not a base; any other listed form (past "replaced") agrees
+// with any number. null: not a finite verb (a preposition such as "at").
+type Agreement = "sg" | "pl" | "any" | "none";
+const FINITE_AUX_NUMBER: Readonly<Record<string, Agreement>> = {
+  is: "sg", was: "sg", has: "sg", does: "sg", remains: "sg",
+  are: "pl", were: "pl", have: "pl", do: "pl", remain: "pl",
+  did: "any", had: "any", am: "none",
+};
+const DO_SUPPORT: ReadonlySet<string> = new Set(["do", "does", "did"]);
+// first words of every relation form ("takes place in" -> "takes")
+const RELATION_WORDS: ReadonlySet<string> = new Set(RELATIONS.flatMap((r) => [...r.synonyms, ...(r.converseSynonyms ?? [])]).map((f) => f.split(" ")[0]));
+const NOT_FINITE: ReadonlySet<string> = new Set(["at", "in", "on", "capacity", "link"]);
+function finiteNumber(w: string): Agreement | null {
+  if (Object.hasOwn(FINITE_AUX_NUMBER, w)) return FINITE_AUX_NUMBER[w];
+  if (BE_LICENSORS.has(w) || NEG_BE_LICENSORS.has(w)) return "any";
+  if (NOT_FINITE.has(w) || !RELATION_WORDS.has(w)) return null;
+  if (w === "be") return "none"; // bare "be" is never finite
+  if (RELATION_WORDS.has(w + "s") || RELATION_WORDS.has(w + "es")) return "pl";
+  if (/[^s]s$/.test(w)) return "sg";
+  return "any";
+}
+// REDTEAM29: THE shared subject-verb agreement check. Every finite verb (the
+// copula in every frame and before "going to", do-support, modals, relation
+// verbs) is checked here against the surface subject's number. An unknown
+// number agrees here and is then compared exactly to the source's finite form.
+function agrees(form: string, num: "sg" | "pl" | null): boolean {
+  const a = finiteNumber(form);
+  if (a === null || a === "none") return false;
+  if (num === null || a === "any") return true;
+  return a === num;
+}
+
+// REDTEAM29: positive finite-verb grammar for every frame, in drafts and
+// sources alike. The finite verb is the first auxiliary, copula or modal in
+// the auxiliary region, else the relation verb itself. It must agree with
+// the surface subject (agrees). do-support is exactly DO [not] + a base-form
+// relation verb; a second finite verb (an auxiliary after the first, or an
+// -s / finite form after an auxiliary) HOLDs. `form` is the compared
+// agreement slot (verify.ts finiteDiffers): "=N" agrees with the known number
+// N; "?N" the subject's number is unknown and the verb marks N (sg, pl or
+// any), so the source's finite verb must mark the same number; "!form" a
+// known-number disagreement kept exactly as written, backed only by an
+// identically written source.
+// shortcut: an unknown-number subject is compared by the number its finite
+// verb marks, not by the verb word, so relation synonyms ("lasts" / "runs
+// for") still match; upgrade only by ruling.
+function finiteAgreement(text: string, sc: SpanCheck, skip: readonly { start: number; end: number }[], policy: Policy): { ok: boolean; form?: string } {
+  const subject = sc.surface;
+  if (!subject) return { ok: true };
+  const region = auxRegion(text, sc, subject, skip);
+  const vs = sc.list.find((n) => n.role === "relationVerb" && n.span.start >= subject.end)?.span;
+  const verb = vs ? text.slice(vs.start, vs.end).trim().toLowerCase() : "";
+  const verbFirst = verb.split(/\s+/)[0] ?? "";
+  const auxAt = region.findIndex((w) => Object.hasOwn(FINITE_AUX_NUMBER, w) || BE_LICENSORS.has(w) || NEG_BE_LICENSORS.has(w));
+  let finite: string;
+  if (auxAt >= 0) {
+    finite = region[auxAt];
+    // a second finite word in the region ("will is", "does are"); "have"
+    // directly after a modal is the perfect infinitive, not finite
+    for (let k = auxAt + 1; k < region.length; k++) {
+      const w = region[k];
+      if (w === "have" && (BE_LICENSORS.has(region[k - 1]) || NEG_BE_LICENSORS.has(region[k - 1]))) continue;
+      if (Object.hasOwn(FINITE_AUX_NUMBER, w)) return { ok: false };
+    }
+    if (DO_SUPPORT.has(finite)) {
+      const rest = region.slice(auxAt + 1);
+      if (auxAt !== 0 || !(rest.length === 0 || (rest.length === 1 && rest[0] === "not"))) return { ok: false };
+      if (!vs || verbFirst === "be" || !baseFormVerb(verb)) return { ok: false };
+    }
+    // an auxiliary is followed by a non-finite verb only
+    if (vs && (finiteNumber(verbFirst) === "sg" || ["is", "are", "am", "was", "were", "do", "does"].includes(verbFirst))) return { ok: false };
+  } else if (vs && finiteNumber(verbFirst) !== null) {
+    finite = verbFirst;
+  } else {
+    return { ok: true }; // no finite verb: a nominal frame ("Free entry", "Hall B (80 seats)")
+  }
+  const num = declaredNumber(text.slice(subject.start, subject.end), policy) ?? subjectNumber(text, subject);
+  const marks = finiteNumber(finite);
+  if (marks === null || marks === "none") return { ok: false }; // "am", bare "be"
+  if (DO_SUPPORT.has(finite) && !agrees(finite, num)) return { ok: false };
+  if (num === null) return { ok: true, form: `?${marks}` };
+  // a known-number disagreement is never normalised: it is the exact written
+  // form, which only an identically written source can back
+  return { ok: true, form: agrees(finite, num) ? `=${marks}` : `!${finite}` };
 }
 
 // REDTEAM23 invariant 1: an explicit noun followed ONLY by vocative
@@ -1836,6 +1949,10 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (!statusDeclarative(sc, roles)) return { ...base, kind: "hold", reason: "imperative" };
   if (vocativeCommand(text, sc)) return { ...base, kind: "hold", reason: "vocative command" };
   if (!licensedBe(text, sc)) return { ...base, kind: "hold", reason: "bare base-form be" };
+  // REDTEAM29: every finite verb agrees with the surface subject, before any
+  // auxiliary or relation form is normalised away
+  const fa = finiteAgreement(text, sc, exclusions, policy);
+  if (!fa.ok) return { ...base, kind: "hold", reason: "subject-verb agreement" };
   {
     const ls = sc.list.find((n) => n.role === "link")?.span;
     const outside = ls ? text.slice(0, ls.start) + text.slice(ls.end) : text;
@@ -2143,6 +2260,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     modality,
     residue: lo.residue ?? [],
     eventId: subjRes.orgWide ? "ORG_WIDE" : eventId,
+    ...(fa.form !== undefined ? { finite: fa.form } : {}),
   };
   // REDTEAM26 fix 2: the clause's own words for the lexical correction scan,
   // with every validated entity and link span blanked (same length), so a

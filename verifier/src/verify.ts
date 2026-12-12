@@ -155,7 +155,20 @@ function diffSlots(d: Slots, f: Slots): string[] {
   if (foldTense(d) !== foldTense(f)) diffs.push("tense");
   if ((d.modality ?? "REALIS") !== (f.modality ?? "REALIS")) diffs.push("modality");
   if (JSON.stringify(d.residue ?? []) !== JSON.stringify(f.residue ?? [])) diffs.push("residue");
+  if (finiteDiffers(d.finite, f.finite)) diffs.push("finite");
   return diffs;
+}
+
+// REDTEAM29: the finite-verb agreement slot (pipeline.ts finiteAgreement).
+// "=sg"/"=pl"/"=any": agrees with a known subject number, verified. "?sg" etc:
+// one side's subject number is unknown, so its finite verb must mark the same
+// number (sg, pl or any) as the other side's. "!form": a known-number
+// disagreement, backed only by the identical written form, on either side.
+// A draft with no finite verb ("Hall C (100 seats)") commits to no number.
+function finiteDiffers(d: string | undefined, f: string | undefined): boolean {
+  if (d?.startsWith("!") || f?.startsWith("!")) return d !== f;
+  if (d === undefined || (!d.startsWith("?") && !f?.startsWith("?"))) return false;
+  return f?.slice(1) !== d.slice(1);
 }
 
 // REDTEAM24 invariant 5: two assignments of the same object to different
