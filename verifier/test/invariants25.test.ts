@@ -163,6 +163,7 @@ const SITES_25 = [
   "if (frag) covered.push(...frag.invitation);",
   "if (m && ss) covered.push([ss.end + m[1].length, ss.end + m[1].length + m[2].length]);",
   "covered.push(...vg.cover);",
+  "covered.push(...vg.chainCover);",
 ];
 test("inv25 source scan: no new consume site; delimiter and mask gates are anchored", () => {
   const tc = body("typeClause");

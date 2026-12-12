@@ -13,7 +13,7 @@ import {
   REPORT_ADVERBS, CONDITION_PARTICLES, CONDITION_VERB_FORMS, CONDITION_STATES,
   CONDITION_NOUNS, CONDITION_MODIFIERS, CONDITION_NAME_HEADS, ORDINAL_WORDS,
   CONDITION_VERB_SHAPES, CONDITION_NAME_CLASS, NOUN_NUMBER, ROMAN_LETTER_IDS, ROLE_DETERMINERS,
-  CASE_FOLD_WORDS,
+  CASE_FOLD_WORDS, PROGRESSIVE_FORMS,
 } from "./tables.ts";
 import type { NounClass } from "./tables.ts";
 import { parseNumber, parseDate, parseMoney, parseMoneyRange, hasCurrencyMarker, normalizeUrl, isNumberWord } from "./parse.ts";
@@ -173,6 +173,9 @@ function resolveRelation(verb: string): { id: string; converse: boolean } | null
     if (r.synonyms.includes(v)) return { id: r.id, converse: false };
     if (r.converseSynonyms?.includes(v)) return { id: r.id, converse: true };
   }
+  // REDTEAM31 fix D: a closed progressive form types as its lemma's relation;
+  // verbGroup requires the be-form before it and marks PROGRESSIVE
+  if (Object.hasOwn(PROGRESSIVE_FORMS, v)) return resolveRelation(PROGRESSIVE_FORMS[v]);
   return null;
 }
 
@@ -982,43 +985,28 @@ function auxRegion(text: string, sc: SpanCheck, subject: Span, skip: readonly { 
 // shortcut: "not", "never" and the closed chain adverbs inside the group are
 // skipped here (licensedBe and the negation / residue slots own them); an
 // active progressive ("is replacing") has no relation form and HOLDs earlier.
-export interface VerbGroup { ok: boolean; reason?: string; key: string; tense: Tense; voice: "ACTIVE" | "PASSIVE"; cover: Array<[number, number]>; }
-const VG_WORDS: ReadonlySet<string> = new Set([...CHAIN_WORDS, "been", "being"]);
-const VG_SKIP: ReadonlySet<string> = new Set(["not", "never", "probably", ...CHAIN_ADVERBS]);
+export interface VerbGroup { ok: boolean; reason?: string; key: string; tense: Tense; voice: "ACTIVE" | "PASSIVE"; cover: Array<[number, number]>; chainCover: Array<[number, number]>; }
 const VG_COVER: ReadonlySet<string> = new Set(["has", "have", "did"]);
-// The predicate's morphology, from the closed relation table only. A
-// multi-word or prepositional relation form ("held in", "priced at", "at")
-// is a phrase the relation table types whole: "other".
-function predicateShape(verb: string): "base" | "participle" | "finite" | "other" {
-  const v = verb.trim().toLowerCase();
-  if (!v || /\s/.test(v) || !RELATION_FORMS.has(v)) return "other";
-  if (["at", "in", "on", "link", "be", "is", "are"].includes(v)) return "other";
-  if (baseFormVerb(v)) return "base";
-  if (/ed$/.test(v)) return "participle";
-  return "finite";
-}
-function verbGroup(text: string, sc: SpanCheck, skip: readonly { start: number; end: number }[], frame: string,
-  fa: { form?: string; word?: string }, coreForNeg: string, relVerb: string): VerbGroup {
-  const fail = (reason: string): VerbGroup => ({ ok: false, reason, key: "", tense: "PRESENT", voice: "ACTIVE", cover: [] });
-  const subject = sc.surface;
-  const pred = subject ? sc.list.filter((n) => (n.role === "relationVerb" || n.role === "status") && n.span.start >= subject.end)
-    .sort((a, b) => a.span.start - b.span.start)[0] : undefined;
-  const isVerb = pred?.role === "relationVerb";
-  const shape = isVerb ? predicateShape(text.slice(pred!.span.start, pred!.span.end)) : "status";
-  // the zone: tokens after the surface subject, before the predicate, outside
-  // every role span and every classified prefix/condition range
-  const core: { w: string; start: number; end: number }[] = [];
-  if (subject && pred) {
-    for (const t of tokensOf(text)) {
-      if (t.start < subject.end || t.start >= pred.span.start) continue;
-      if (sc.list.some((n) => t.start < n.span.end && n.span.start < t.end)) continue;
-      if (skip.some((x) => t.start >= x.start && t.end <= x.end)) continue;
-      for (const w of chainTokens(t.low)) if (VG_WORDS.has(w) && !VG_SKIP.has(w)) core.push({ w, start: t.start, end: t.end });
-    }
-  }
-  if (frame === "F7" && !pred) return fail("passive grammar");
-  const t = core.map((c) => c.w);
-  let k = 0, perfect = false, progressive = false, arrangement = "", be = false, end: "simple" | "base" | "perfect" | "be" = "simple";
+// REDTEAM31 fix D: "already" is read by the verb-group grammar (exact
+// position: directly after a perfect have/has/had) and kept as compared
+// residue (EVENT_VOCAB); it is never covered.
+const VG_WORDS: ReadonlySet<string> = new Set([...CHAIN_WORDS, "been", "being", "already"]);
+const VG_SKIP: ReadonlySet<string> = new Set(["not", "never", "probably", ...CHAIN_ADVERBS]);
+// REDTEAM31 fix B: every auxiliary-shaped word. Outside the verb-group zone
+// (subject to predicate) and outside every role span and classified
+// prefix/condition range, any of these HOLDs (auxOutsideGroup).
+const AUX_SHAPED: ReadonlySet<string> = new Set([...VG_WORDS].filter((w) => !VG_SKIP.has(w)));
+// REDTEAM31: the ONE chain grammar, read left to right exactly as written,
+// shared by verbGroup and finiteAgreement:
+//   HEAD [have to] ... with HEAD = MODAL | do/does/did | has/have/had [already]
+//   [to | had to] | COPULA [going to | to]; then [have [already] [been]]
+//   [be [being]], nested "have to" once (will have to, has had to, is going
+//   to have to). Every position after the head is non-finite.
+interface ChainParse { ok: boolean; k: number; perfect: boolean; progressive: boolean; arrangement: string; be: boolean;
+  end: "simple" | "base" | "perfect" | "be"; tense: Tense | null; }
+function parseChain(t: readonly string[]): ChainParse {
+  let k = 0, perfect = false, progressive = false, arrangement = "", be = false;
+  let end: ChainParse["end"] = "simple";
   let tense: Tense | null = null;
   const head = t[0];
   const afterBe = (): boolean => {
@@ -1029,11 +1017,16 @@ function verbGroup(text: string, sc: SpanCheck, skip: readonly { start: number; 
   };
   const afterPerfect = (): boolean => {
     perfect = true;
+    if (t[k] === "already") k++;
     if (t[k] === "been") { k++; return afterBe(); }
+    // "has had to": the perfect of the obligation, once
+    if (t[k] === "had" && t[k + 1] === "to" && !arrangement) { arrangement = "HAVE_TO"; k += 2; return nonFinite(); }
     end = "perfect";
     return k === t.length;
   };
   const nonFinite = (): boolean => {
+    // "will have to", "is going to have to": the obligation, once
+    if (t[k] === "have" && t[k + 1] === "to" && !arrangement) { arrangement = "HAVE_TO"; k += 2; return nonFinite(); }
     if (t[k] === "have") { k++; return afterPerfect(); }
     if (t[k] === "be") { k++; return afterBe(); }
     end = "base";
@@ -1056,11 +1049,61 @@ function verbGroup(text: string, sc: SpanCheck, skip: readonly { start: number; 
     else if (t[1] === "to") { arrangement = "BE_TO"; k = 2; ok = nonFinite(); }
     else { k = 1; ok = afterBe(); }
   } else ok = false;
-  if (!ok) return fail("verb group not supported");
+  return { ok, k, perfect, progressive, arrangement, be, end, tense };
+}
+// REDTEAM31 fix A: the closed complements a base relation form may be after
+// a be-form: the adjective reading of "open" ("Registration is open from 1
+// March"). Any other base relation after be HOLDs ("Asha will be replace").
+const BE_BASE_COMPLEMENTS: ReadonlySet<string> = new Set(["open"]);
+// The predicate's morphology, from the closed relation table only. A
+// multi-word or prepositional relation form ("held in", "priced at", "at")
+// is a phrase the relation table types whole: "other".
+// REDTEAM31 fix D: a closed progressive form (PROGRESSIVE_FORMS) is "ing".
+function predicateShape(verb: string): "base" | "participle" | "finite" | "ing" | "other" {
+  const v = verb.trim().toLowerCase();
+  if (Object.hasOwn(PROGRESSIVE_FORMS, v)) return "ing";
+  if (!v || /\s/.test(v) || !RELATION_FORMS.has(v)) return "other";
+  if (["at", "in", "on", "link", "be", "is", "are"].includes(v)) return "other";
+  if (baseFormVerb(v)) return "base";
+  if (/ed$/.test(v)) return "participle";
+  return "finite";
+}
+function verbGroup(text: string, sc: SpanCheck, skip: readonly { start: number; end: number }[], frame: string,
+  fa: { form?: string; word?: string }, coreForNeg: string, relVerb: string): VerbGroup {
+  const fail = (reason: string): VerbGroup => ({ ok: false, reason, key: "", tense: "PRESENT", voice: "ACTIVE", cover: [], chainCover: [] });
+  const subject = sc.surface;
+  const pred = subject ? sc.list.filter((n) => (n.role === "relationVerb" || n.role === "status") && n.span.start >= subject.end)
+    .sort((a, b) => a.span.start - b.span.start)[0] : undefined;
+  const isVerb = pred?.role === "relationVerb";
+  const shape = isVerb ? predicateShape(text.slice(pred!.span.start, pred!.span.end)) : "status";
+  // the zone: tokens after the surface subject, before the predicate, outside
+  // every role span and every classified prefix/condition range
+  const core: { w: string; start: number; end: number }[] = [];
+  if (subject && pred) {
+    for (const t of tokensOf(text)) {
+      if (t.start < subject.end || t.start >= pred.span.start) continue;
+      if (sc.list.some((n) => t.start < n.span.end && n.span.start < t.end)) continue;
+      if (skip.some((x) => t.start >= x.start && t.end <= x.end)) continue;
+      for (const w of chainTokens(t.low)) if (VG_WORDS.has(w) && !VG_SKIP.has(w)) core.push({ w, start: t.start, end: t.end });
+    }
+  }
+  if (frame === "F7" && !pred) return fail("passive grammar");
+  // REDTEAM31 fix B: no auxiliary-shaped word outside the zone
+  if (subject && auxOutsideGroup(text, sc, skip, subject, pred?.span)) return fail("auxiliary outside verb group");
+  const t = core.map((c) => c.w);
+  const p = parseChain(t);
+  if (!p.ok) return fail("verb group not supported");
+  let { progressive } = p;
+  const { perfect, arrangement, be, end, tense, k } = p;
   // the predicate the group ends in
   if (frame === "F7") {
     // positive passive: a be-form directly before an allowed past participle
     if (!be || shape !== "participle") return fail("passive grammar");
+  } else if (shape === "ing") {
+    // REDTEAM31 fix D: an active progressive is a be-form (not "being")
+    // directly before a closed progressive relation form
+    if (end !== "be" || progressive) return fail("verb group not supported");
+    progressive = true;
   } else if (end === "simple") {
     // no auxiliary: the predicate is the finite verb (finiteAgreement)
   } else if (end === "base") {
@@ -1068,14 +1111,46 @@ function verbGroup(text: string, sc: SpanCheck, skip: readonly { start: number; 
   } else if (end === "perfect") {
     if (shape !== "participle") return fail("verb group not supported");
   } else if (shape === "finite" || shape === "participle") {
-    // "is replaces", "is replaced Meena" outside F7. A base form after a
-    // copula is the adjective reading the relation table also types
-    // ("Registration is open from 1 March": relation "open").
+    // "is replaces", "is replaced Meena" outside F7
+    return fail("verb group not supported");
+  } else if (shape === "base" && !BE_BASE_COMPLEMENTS.has(text.slice(pred!.span.start, pred!.span.end).trim().toLowerCase())) {
+    // REDTEAM31 fix A: after a be-form only a participle (F7), a progressive
+    // form or an approved complement; "Asha will be replace Meena" HOLDs
     return fail("verb group not supported");
   }
   const key = [perfect ? "PERFECT" : "", progressive ? "PROGRESSIVE" : "", arrangement, fa.word ? `w:${fa.word}` : ""].filter(Boolean).join("|");
   const cover = core.filter((c, i) => i < k && VG_COVER.has(c.w)).map((c) => [c.start, c.end] as [number, number]);
-  return { ok: true, key, tense: tense ?? findTense(coreForNeg, relVerb), voice: frame === "F7" ? "PASSIVE" : "ACTIVE", cover };
+  // REDTEAM31 fix B: the other chain tokens the grammar validated (modals,
+  // tense and function auxiliaries), by position; with an explicit subject
+  // this is the only place they are covered (typeClause runs its tense word
+  // search only for subjectless clauses). "already" stays compared residue.
+  const chainCover = core.filter((c, i) => i < k && !VG_COVER.has(c.w) && c.w !== "already").map((c) => [c.start, c.end] as [number, number]);
+  return { ok: true, key, tense: tense ?? findTense(coreForNeg, relVerb), voice: frame === "F7" ? "PASSIVE" : "ACTIVE", cover, chainCover };
+}
+
+// REDTEAM31 fix B: an auxiliary-shaped word (AUX_SHAPED) anywhere in the
+// clause outside the verb-group zone (surface subject end to predicate start),
+// outside every role span and outside every classified prefix/condition range.
+// Two closed positions are typed complement words, not auxiliaries: the "to"
+// of the "up to" comparator cue and the "to" directly before a recipient span.
+// "to" + [closed object determiner] + the recipient span
+const TO_RECIPIENT_GAP = /^\s+(?:(?:a|an|the|each|every|all|our|this)\s+)?$/i;
+function auxOutsideGroup(text: string, sc: SpanCheck, skip: readonly { start: number; end: number }[], subject: Span, pred: Span | undefined): boolean {
+  const toks = tokensOf(text);
+  const recipient = sc.list.find((n) => n.role === "recipient")?.span;
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (!chainTokens(t.low).some((w) => AUX_SHAPED.has(w))) continue;
+    if (pred && t.start >= subject.end && t.start < pred.start) continue;
+    if (sc.list.some((n) => t.start < n.span.end && n.span.start < t.end)) continue;
+    if (skip.some((x) => t.start >= x.start && t.end <= x.end)) continue;
+    for (const w of chainTokens(t.low)) {
+      if (!AUX_SHAPED.has(w)) continue;
+      if (w === "to" && (toks[i - 1]?.low === "up" || (recipient && recipient.start >= t.end && TO_RECIPIENT_GAP.test(text.slice(t.end, recipient.start))))) continue;
+      return true;
+    }
+  }
+  return false;
 }
 
 // REDTEAM29: the explicit subject's grammatical number, from the closed noun
@@ -1110,6 +1185,10 @@ const FINITE_AUX_NUMBER: Readonly<Record<string, Agreement>> = {
   did: "any", had: "any", am: "none",
 };
 const DO_SUPPORT: ReadonlySet<string> = new Set(["do", "does", "did"]);
+// REDTEAM31 fix C: words that make no finite verb between a subject and its
+// status ("Entry still free" is "Entry free"): negation, the closed chain
+// adverbs and the EVENT_VOCAB time/place adverbs.
+const NOMINAL_GAP_WORDS: ReadonlySet<string> = new Set([...VG_SKIP, "already", "now", "previously", "online"]);
 // first words of every relation form ("takes place in" -> "takes")
 const RELATION_WORDS: ReadonlySet<string> = new Set(RELATIONS.flatMap((r) => [...r.synonyms, ...(r.converseSynonyms ?? [])]).map((f) => f.split(" ")[0]));
 const NOT_FINITE: ReadonlySet<string> = new Set(["at", "in", "on", "capacity", "link"]);
@@ -1158,13 +1237,13 @@ function finiteAgreement(text: string, sc: SpanCheck, skip: readonly { start: nu
   let finite: string;
   if (auxAt >= 0) {
     finite = region[auxAt];
-    // a second finite word in the region ("will is", "does are"); "have"
-    // directly after a modal is the perfect infinitive, not finite
-    for (let k = auxAt + 1; k < region.length; k++) {
-      const w = region[k];
-      if (w === "have" && (BE_LICENSORS.has(region[k - 1]) || NEG_BE_LICENSORS.has(region[k - 1]))) continue;
-      if (Object.hasOwn(FINITE_AUX_NUMBER, w)) return { ok: false };
-    }
+    // a second finite word in the region ("will is", "does are"). REDTEAM31
+    // fix D: read by the same chain grammar as verbGroup (parseChain), where
+    // every position after the head is non-finite ("will definitely have",
+    // "has had to"); a chain it rejects that still holds a second finite
+    // auxiliary HOLDs here
+    const chain = region.slice(auxAt).filter((w) => VG_WORDS.has(w) && !VG_SKIP.has(w));
+    if (!parseChain(chain).ok && chain.slice(1).some((w) => Object.hasOwn(FINITE_AUX_NUMBER, w))) return { ok: false };
     if (DO_SUPPORT.has(finite)) {
       const rest = region.slice(auxAt + 1);
       if (auxAt !== 0 || !(rest.length === 0 || (rest.length === 1 && rest[0] === "not"))) return { ok: false };
@@ -1175,7 +1254,25 @@ function finiteAgreement(text: string, sc: SpanCheck, skip: readonly { start: nu
   } else if (vs && finiteNumber(verbFirst) !== null) {
     finite = verbFirst;
   } else {
-    return { ok: true }; // no finite verb: a nominal frame ("Free entry", "Hall B (80 seats)")
+    // REDTEAM31 fix C: an explicit subject followed by its predicate (status
+    // or relation form) with no finite verb is not a declarative ("Entry
+    // free", "Registration open"); nominal frames with no predicate after the
+    // subject ("Free entry", "Hall B (80 seats)") keep their own grammar
+    // and a closed progressive form is never finite ("Asha replacing Meena").
+    // A gap holding any other word ("Entry becomes free", "The Coding Club
+    // meets in Lab 1") is left to the residue and leftover grammar.
+    // shortcut: NOMINAL_GAP_WORDS is a closed adverb list; a new EVENT_VOCAB
+    // adverb must be added to it or "SUBJECT ADVERB STATUS" escapes this rule.
+    const pred = sc.list.filter((n) => (n.role === "status" || n.role === "relationVerb") && n.span.start >= subject.end)
+      .sort((a, b) => a.span.start - b.span.start)[0];
+    if (pred && (pred.role === "status" || predicateShape(text.slice(pred.span.start, pred.span.end)) === "ing")) {
+      // every word of the gap counts, a condition's own words too ("when
+      // registration is open": "is" is the finite verb)
+      const gap = tokensOf(text.slice(0, pred.span.start)).filter((t) => t.start >= subject.end
+        && !sc.list.some((n) => t.start < n.span.end && n.span.start < t.end));
+      if (gap.every((t) => NOMINAL_GAP_WORDS.has(t.low))) return { ok: false };
+    }
+    return { ok: true };
   }
   const num = declaredNumber(text.slice(subject.start, subject.end), policy) ?? subjectNumber(text, subject);
   const marks = finiteNumber(finite);
@@ -2237,7 +2334,12 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   const vg = verbGroup(text, sc, exclusions, c.frame, fa, coreForNeg, relVerb);
   if (!vg.ok) return { ...base, subjectKey, kind: "hold", reason: vg.reason };
   let tense: Tense = vg.tense;
-  for (const a of [...FUTURE_AUX, ...PAST_AUX]) if (hasWord(coreForNeg, a)) consumedCues.push(a);
+  // REDTEAM31 fix B: with an explicit subject the tense auxiliaries are
+  // covered only by position, by verbGroup (vg.cover); this word search runs
+  // only for subjectless clauses, whose fragment grammar parsed them whole
+  if (!sc.surface) {
+    for (const a of [...FUTURE_AUX, ...PAST_AUX]) if (hasWord(coreForNeg, a)) consumedCues.push(a);
+  }
 
   // authority / context scope
   // REDTEAM10: a parsed report prefix is attribution, not scope: its verb
@@ -2294,6 +2396,8 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (frag) covered.push(...frag.invitation);
   // REDTEAM30: exactly the auxiliaries verbGroup validated (has, have, did)
   covered.push(...vg.cover);
+  // REDTEAM31 fix B: the other chain tokens verbGroup validated, by position
+  covered.push(...vg.chainCover);
   const lo = leftoverCheck(text, roles, covered, sc.list.map((n) => [n.span.start, n.span.end] as [number, number]), consumedCues, policy);
   if (!lo.ok) return { ...base, subjectKey, kind: "hold", reason: lo.reason };
 

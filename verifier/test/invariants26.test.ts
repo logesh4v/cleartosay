@@ -203,6 +203,7 @@ const SITES_26 = [
   "if (frag) covered.push(...frag.invitation);",
   "if (m && ss) covered.push([ss.end + m[1].length, ss.end + m[1].length + m[2].length]);",
   "covered.push(...vg.cover);",
+  "covered.push(...vg.chainCover);",
 ];
 test("inv26 source scan: no new consume site; mask, marker, copula and token rules are anchored", () => {
   const tc = body(PIPE, "typeClause");

@@ -40,6 +40,7 @@ const CONSUME_SITES: Record<string, string> = {
   // REDTEAM24 (conductor ruling, fix round 24): STATUS copula "remains"/"remain"
   "if (m && ss) covered.push([ss.end + m[1].length, ss.end + m[1].length + m[2].length]);": "closed copula word list (remains, remain) in STATUS_COPULA_GAP, only when it is the whole gap between the subject span and the status span",
   "covered.push(...vg.cover);": "REDTEAM30: exactly the has/have/did tokens the typed verb group (verbGroup) validated",
+  "covered.push(...vg.chainCover);": "REDTEAM31: the other chain tokens (modal, tense and function auxiliaries) verbGroup validated, by position",
 };
 const LEFTOVER_SKIPS = [
   "if (ranges.some(([s, e]) => tk.start >= s && tk.end <= e)) { flush(); continue; }",

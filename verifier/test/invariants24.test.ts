@@ -213,6 +213,7 @@ const SITES_24 = [
   "if (frag) covered.push(...frag.invitation);",
   "if (m && ss) covered.push([ss.end + m[1].length, ss.end + m[1].length + m[2].length]);",
   "covered.push(...vg.cover);",
+  "covered.push(...vg.chainCover);",
 ];
 test("inv24 source scan: every typeClause consume site is listed; the copula site is anchored", () => {
   const tc = body("typeClause");

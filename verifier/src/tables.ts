@@ -49,6 +49,19 @@ export const RELATIONS: RelationDef[] = [
   { id: "SUPPORTS", synonyms: ["supports", "support"] },
 ];
 
+// REDTEAM31 fix D: closed active progressive forms of the single-word base
+// relation verbs, written out (no stemming of unknown -ing words). Each maps
+// to its base synonym; pipeline.ts verbGroup accepts one only directly after
+// a be-form and types it PROGRESSIVE. Not finite on its own.
+export const PROGRESSIVE_FORMS: Record<string, string> = {
+  replacing: "replace", hiring: "hire", giving: "give", handing: "hand",
+  holding: "hold", hosting: "host", seating: "seat", accommodating: "accommodates",
+  starting: "start", beginning: "begin", opening: "open", ending: "end", finishing: "finish",
+  closing: "close", costing: "cost", covering: "cover", including: "include",
+  receiving: "receive", requiring: "require", needing: "need", providing: "provide",
+  offering: "offer", supporting: "support",
+};
+
 // Unit words -> unit id. NONE equals only NONE.
 export const UNITS: Record<string, string> = {
   seat: "seat",
@@ -424,6 +437,9 @@ export const EVENT_VOCAB = new Set([
   "certainly", "definitely", "also",
   // REDTEAM28 fix C: "will probably be" is the same exact compared residue
   "probably",
+  // REDTEAM31 fix D: "already" in its one perfect-chain position (pipeline.ts
+  // parseChain); anywhere else outside a range it HOLDs (auxOutsideGroup)
+  "already",
   "ticket", "tickets", "livestream",
   // REDTEAM4: material-link nouns (slides, recording, agenda, form ...) are NO
   // LONGER skipped here. They are part of link identity (pipeline.ts
