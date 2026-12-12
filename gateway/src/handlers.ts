@@ -21,19 +21,27 @@
 
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoReceiptStore } from "./dynamoStore.ts";
-import { getVerification, publishPost } from "./tools.ts";
 import { checkDraft } from "./checkTool.ts";
 import type { AsyncExtractorSource } from "./checkTool.ts";
 import type { Extractor } from "../../verifier/src/extractor.ts";
 import type { SourceStore } from "./sourceStore.ts";
-import { makeHttpsDeliver } from "./webhookClient.ts";
-import { parseCheckEvent, parseVerifyEvent, parsePublishEvent } from "./events.ts";
+import { parseCheckEvent } from "./events.ts";
+import { makeToolHandlers, logOutcome, allowlistFromEnv } from "./toolHandlers.ts";
+import { PROD_ISSUER, PROD_RECEIPTS_TABLE, D5_RECEIPTS_TABLE } from "./receiptStore.ts";
 import { NovaExtractor } from "./novaExtractor.ts";
 import { PostgresSourceStore } from "./postgresSourceStore.ts";
 
 const REGION = process.env.CTS_REGION ?? "ap-southeast-2";
-const TABLE = process.env.CTS_RECEIPTS_TABLE ?? "cts-receipts";
+const TABLE = process.env.CTS_RECEIPTS_TABLE ?? PROD_RECEIPTS_TABLE;
 const TEAM = process.env.CTS_TEAM ?? "";
+// R4-B1: this bundle's issuer is a compile-time constant. cts-check writes it on
+// every receipt; cts-verify and cts-publish accept only it. There is no env
+// setting that changes it, so no production configuration can make these
+// functions accept a D5 receipt. They also refuse to start against the D5 table.
+const ISSUER = PROD_ISSUER;
+if (TABLE === D5_RECEIPTS_TABLE) {
+  throw new Error(`production handlers refuse to start: CTS_RECEIPTS_TABLE is the D5 table ${D5_RECEIPTS_TABLE}`);
+}
 const client = new DynamoDBClient({ region: REGION });
 const store = new DynamoReceiptStore(client, TABLE);
 
@@ -63,34 +71,18 @@ const extractor: Extractor | AsyncExtractorSource = new NovaExtractor({ region: 
 
 export async function checkHandler(event: unknown): Promise<unknown> {
   const { draft } = parseCheckEvent(event);
-  const out = await checkDraft({ draft }, { sourceStore, extractor, receiptStore: store, team: TEAM, now: nowSec });
+  const out = await checkDraft({ draft }, { sourceStore, extractor, receiptStore: store, team: TEAM, issuer: ISSUER, now: nowSec });
   logOutcome("check", out.receiptId, out.verdict, out.reason);
   return out;
 }
 
-// One JSON line per call so D5 evidence can be found by receipt id in
-// CloudWatch Logs (R3-M3). Lambda prefixes each line with its request id. Only
-// ids and outcome are logged: never the draft text, sources or headers.
-function logOutcome(event: string, receiptId: string | undefined, outcome: string, reason?: string): void {
-  console.log(JSON.stringify({ event, receiptId: receiptId ?? null, outcome, reason: reason ?? null }));
-}
-
-// cts-verify: returns { receiptId, verdict, reason? }. verdict is the literal
-// the temporal policy correlates on (output.verdict == "CLEAR").
-export async function verifyHandler(event: unknown): Promise<unknown> {
-  const { receiptId } = parseVerifyEvent(event);
-  const out = await getVerification({ receiptId }, store, nowSec(), TEAM);
-  logOutcome("verify", receiptId, out.verdict, out.reason);
-  return out;
-}
-
-// cts-publish: the webhook host allow-list comes from an admin-set env value.
-const allowlist = (process.env.CTS_WEBHOOK_ALLOWLIST ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-const deliver = makeHttpsDeliver({ allowlist, region: REGION });
-
-export async function publishHandler(event: unknown): Promise<unknown> {
-  const { receiptId, text } = parsePublishEvent(event);
-  const out = await publishPost({ receiptId, text }, { store, deliver, expectedTeam: TEAM, now: nowSec });
-  logOutcome("publish", receiptId, out.published ? (out.delivered ? "delivered" : "published_not_delivered") : "refused", out.reason);
-  return out;
-}
+// cts-verify (get_verification) and cts-publish (publish_post): shared wiring
+// in toolHandlers.ts, given this bundle's own issuer, store and tenant. The
+// webhook host allow-list comes from an admin-set env value.
+export const { verifyHandler, publishHandler } = makeToolHandlers({
+  store,
+  team: TEAM,
+  issuer: ISSUER,
+  allowlist: allowlistFromEnv(),
+  region: REGION,
+});

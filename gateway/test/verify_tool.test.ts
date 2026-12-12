@@ -36,7 +36,7 @@ test("get_verification HOLDs a used receipt", async () => {
   const store = new InMemoryReceiptStore();
   const r = clearReceipt("Entry is free.", { now: () => NOW, ttlSeconds: 3600 })!;
   await store.put(r);
-  await store.markUsed(r.receiptId, { sha: r.textSha256, team: TEAM, nowSec: NOW + 1 });
+  await store.markUsed(r.receiptId, { sha: r.textSha256, team: TEAM, issuer: "prod", nowSec: NOW + 1 });
   const out = await getVerification({ receiptId: r.receiptId }, store, NOW + 2, TEAM);
   assert.equal(out.verdict, "HOLD");
   assert.equal(out.reason, "already_used");

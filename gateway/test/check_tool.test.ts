@@ -57,7 +57,7 @@ const CLEAR_CASE = CLEAR_NAMED[0]; // "Hall B has 80 seats." with a matching app
 test("checkDraft mints exactly one receipt on a real CLEAR, bound to the verifier hash and the team's own channel", async () => {
   const { extractor, sourceStore, draft } = fromCase(CLEAR_CASE, true);
   const receiptStore = new InMemoryReceiptStore();
-  const out = await checkDraft({ draft }, { sourceStore, extractor, receiptStore, team: TEAM, now: () => NOW });
+  const out = await checkDraft({ draft }, { sourceStore, extractor, receiptStore, team: TEAM, issuer: "prod", now: () => NOW });
   assert.equal(out.verdict, "CLEAR");
   assert.ok(out.receiptId, "a receipt id is returned on CLEAR");
   const stored = await receiptStore.get(out.receiptId!);
@@ -79,7 +79,7 @@ test("checkDraft writes NO receipt when the verifier HOLDs (unchecked claim has 
     get: (id: string) => receiptStore.get(id),
     markUsed: (id: string, e: never) => receiptStore.markUsed(id, e),
   };
-  const out = await checkDraft({ draft }, { sourceStore, extractor, receiptStore: counting as never, team: TEAM, now: () => NOW });
+  const out = await checkDraft({ draft }, { sourceStore, extractor, receiptStore: counting as never, team: TEAM, issuer: "prod", now: () => NOW });
   assert.equal(out.verdict, "HOLD");
   assert.equal(out.receiptId, undefined);
   assert.equal(puts, 0, "no receipt is written for a HOLD draft");
@@ -89,7 +89,7 @@ test("checkDraft HOLDs an unknown team and writes nothing", async () => {
   const { extractor, draft } = fromCase(CLEAR_CASE, true);
   const sourceStore = new InMemorySourceStore({}); // no teams
   const receiptStore = new InMemoryReceiptStore();
-  const out = await checkDraft({ draft }, { sourceStore, extractor, receiptStore, team: TEAM, now: () => NOW });
+  const out = await checkDraft({ draft }, { sourceStore, extractor, receiptStore, team: TEAM, issuer: "prod", now: () => NOW });
   assert.equal(out.verdict, "HOLD");
   assert.equal(out.reason, "unknown_team");
 });
@@ -97,8 +97,8 @@ test("checkDraft HOLDs an unknown team and writes nothing", async () => {
 test("checkDraft rejects a non-string draft as bad_request and an empty server team as no_tenant", async () => {
   const { extractor, sourceStore } = fromCase(CLEAR_CASE, true);
   const receiptStore = new InMemoryReceiptStore();
-  const a = await checkDraft({ draft: 123 as never }, { sourceStore, extractor, receiptStore, team: TEAM });
+  const a = await checkDraft({ draft: 123 as never }, { sourceStore, extractor, receiptStore, team: TEAM, issuer: "prod" });
   assert.equal(a.reason, "bad_request");
-  const b = await checkDraft({ draft: "x" }, { sourceStore, extractor, receiptStore, team: "" });
+  const b = await checkDraft({ draft: "x" }, { sourceStore, extractor, receiptStore, team: "", issuer: "prod" });
   assert.equal(b.reason, "no_tenant");
 });

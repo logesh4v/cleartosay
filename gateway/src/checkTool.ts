@@ -18,7 +18,8 @@ import { verify } from "../../verifier/src/verify.ts";
 import { issueReceipt } from "../../verifier/src/receipt.ts";
 import type { Extractor } from "../../verifier/src/extractor.ts";
 import type { SourceStore } from "./sourceStore.ts";
-import type { ReceiptStore } from "./receiptStore.ts";
+import type { ReceiptStore, Issuer } from "./receiptStore.ts";
+import { isIssuer } from "./receiptStore.ts";
 
 export interface CheckInputPublic {
   draft: string; // the ONLY caller-supplied value: the exact text to check
@@ -40,6 +41,9 @@ export interface CheckDeps {
   extractor: Extractor | AsyncExtractorSource; // the Nova boundary
   receiptStore: ReceiptStore; // among workload roles only cts-check(-d5)-role can PutItem here
   team: string; // the server-configured tenant (CTS_TEAM); never a caller input
+  // R4-B1: the minting function's own identity, compiled into its bundle
+  // (handlers.ts "prod", handlersD5.ts "d5"). Never a caller input or env value.
+  issuer: Issuer;
   now?: () => number; // epoch seconds, injectable for tests
 }
 
@@ -61,6 +65,9 @@ export async function checkDraft(input: CheckInputPublic, deps: CheckDeps): Prom
   }
   if (typeof deps.team !== "string" || deps.team.length === 0) {
     return { verdict: "HOLD", reason: "no_tenant" };
+  }
+  if (!isIssuer(deps.issuer)) {
+    return { verdict: "HOLD", reason: "no_issuer" };
   }
   const ctx = await deps.sourceStore.loadTeam(deps.team);
   if (!ctx) return { verdict: "HOLD", reason: "unknown_team" };
@@ -91,6 +98,8 @@ export async function checkDraft(input: CheckInputPublic, deps: CheckDeps): Prom
     now: deps.now,
   });
   if (!receipt) return { verdict: "HOLD", reason: result.reason };
-  await deps.receiptStore.put(receipt);
+  // The issuer comes only from deps (the minting bundle's constant), never from
+  // input: the caller supplies nothing but the draft (R4-B1).
+  await deps.receiptStore.put({ ...receipt, issuer: deps.issuer });
   return { verdict: "CLEAR", receiptId: receipt.receiptId };
 }

@@ -13,8 +13,8 @@
 // and returns a synchronous replay Extractor the verifier then drives.
 //
 // The @aws-sdk/client-bedrock-runtime import is dynamic and lives only inside
-// the network call, so `node --test` (and the pure-parser unit tests) run with
-// nothing installed. Postgres stays a named seam for the Amplify step
+// the network call, so the pure-parser unit tests never load it; the build
+// bundles the pinned version (R4-m2). Postgres stays a named seam for the Amplify step
 // (postgresSourceStore.ts).
 
 import { withRawOffsets } from "../../verifier/src/extractor.ts";
@@ -128,8 +128,9 @@ export class NovaExtractor implements AsyncExtractorSource {
     return { extractDraft: lookup, extractSource: lookup };
   }
 
-  // The single Bedrock Converse call. @aws-sdk/client-bedrock-runtime ships in
-  // the nodejs22.x runtime; the dynamic import keeps it out of the local tests.
+  // The single Bedrock Converse call. @aws-sdk/client-bedrock-runtime is pinned
+  // in package-lock.json and bundled into dist/handlers.mjs (R4-m2); the
+  // dynamic import keeps it out of the pure-parser unit tests.
   private async bedrockConverse(text: string): Promise<string> {
     const { BedrockRuntimeClient, ConverseCommand } = await import("@aws-sdk/client-bedrock-runtime");
     const client = new BedrockRuntimeClient({ region: this.region });

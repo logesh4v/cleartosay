@@ -103,3 +103,142 @@ test("count: exact log-line count by substring, with request ids", () => {
     assert.equal(run("count", f, '"event":"delivery"', "2").code, 1);
   });
 });
+
+// ---- R4-B1 / R4-M1: retarget, read-back and Gate 0 ----
+
+const HOST = "abc123def.lambda-url.ap-southeast-2.on.aws";
+const ARN = (n: string) => `arn:aws:lambda:ap-southeast-2:633898796092:function:${n}`;
+const PROD_ENV = { CTS_RECEIPTS_TABLE: "cts-receipts", CTS_REGION: "ap-southeast-2", CTS_TEAM: "team-a" };
+
+function project(verifyFn = "cts-verify", publishFn = "cts-publish") {
+  return {
+    name: "ctsgateway",
+    version: 2,
+    managedBy: "CDK",
+    agentCoreGateways: [
+      {
+        name: "cts-gateway",
+        targets: [
+          { name: "ctsVerify", targetType: "lambdaFunctionArn", lambdaFunctionArn: { lambdaArn: ARN(verifyFn), toolSchemaFile: "../gateway/tool-schema-verify.json" } },
+          { name: "ctsPublish", targetType: "lambdaFunctionArn", lambdaFunctionArn: { lambdaArn: ARN(publishFn), toolSchemaFile: "../gateway/tool-schema-publish.json" } },
+        ],
+      },
+    ],
+  };
+}
+
+function writeProdReadback(dir: string, over: { verify?: object; publish?: object; verifyArn?: string; publishArn?: string; status?: string } = {}) {
+  writeFileSync(join(dir, "receiver-url.txt"), `https://${HOST}/\n`);
+  writeFileSync(join(dir, "verify-env.json"), JSON.stringify(over.verify ?? PROD_ENV));
+  writeFileSync(join(dir, "publish-env.json"), JSON.stringify(over.publish ?? { ...PROD_ENV, CTS_WEBHOOK_ALLOWLIST: HOST }));
+  writeFileSync(join(dir, "target-aaa.json"), JSON.stringify({ name: "ctsVerify", status: over.status ?? "READY", lambdaArn: over.verifyArn ?? ARN("cts-verify") }));
+  writeFileSync(join(dir, "target-bbb.json"), JSON.stringify({ name: "ctsPublish", status: "READY", lambdaArn: over.publishArn ?? ARN("cts-publish") }));
+}
+
+test("retarget: points both targets at the D5 copies and back, idempotently, and refuses an unexpected project", () => {
+  withDir((dir) => {
+    const f = join(dir, "agentcore.json");
+    writeFileSync(f, JSON.stringify(project()));
+    assert.equal(run("retarget", f, "d5").code, 0);
+    let j = JSON.parse(readFileSync(f, "utf8"));
+    assert.deepEqual(j.agentCoreGateways[0].targets.map((t: any) => t.lambdaFunctionArn.lambdaArn), [ARN("cts-verify-d5"), ARN("cts-publish-d5")]);
+    assert.equal(run("retarget", f, "prod").code, 0);
+    assert.equal(run("retarget", f, "prod").code, 0, "idempotent");
+    j = JSON.parse(readFileSync(f, "utf8"));
+    assert.deepEqual(j, project(), "prod restore gives back exactly the declared project");
+    assert.equal(run("retarget", f, "staging").code, 1);
+    const extra = project();
+    (extra.agentCoreGateways[0].targets as any[]).push({ name: "other", targetType: "lambdaFunctionArn", lambdaFunctionArn: { lambdaArn: ARN("x") } });
+    writeFileSync(f, JSON.stringify(extra));
+    assert.equal(run("retarget", f, "prod").code, 1, "a third target is a STOP");
+    writeFileSync(f, JSON.stringify({ name: "ctsgateway", version: 2, managedBy: "CDK" }));
+    assert.equal(run("retarget", f, "prod").code, 1, "no gateway declared is a STOP");
+  });
+});
+
+test("readback: PASS only for exact production env on both tools and targets on production", () => {
+  withDir((dir) => {
+    writeProdReadback(dir);
+    const ok = run("readback", dir);
+    assert.equal(ok.code, 0, ok.out);
+    assert.equal(run("readback", dir, "d5").code, 1, "targets on prod are not the d5 mode");
+  });
+  const bad: Array<Parameters<typeof writeProdReadback>[1]> = [
+    { verify: { ...PROD_ENV, CTS_TEAM: "team-b" } }, // left on team-b after a case-10 STOP
+    { publish: { ...PROD_ENV, CTS_TEAM: "team-b", CTS_WEBHOOK_ALLOWLIST: HOST } },
+    { publish: { ...PROD_ENV } }, // allow-list lost
+    { verify: { ...PROD_ENV, CTS_RECEIPTS_TABLE: "cts-receipts-d5" } },
+    { verify: { ...PROD_ENV, CTS_ACCEPT_ISSUER: "d5" } }, // any extra setting is a STOP
+    { verifyArn: ARN("cts-verify-d5") }, // gateway still on a D5 copy
+    { status: "UPDATING" },
+  ];
+  for (const over of bad) {
+    withDir((dir) => {
+      writeProdReadback(dir, over);
+      const r = run("readback", dir);
+      assert.equal(r.code, 1, `expected STOP for ${JSON.stringify(over)}: ${r.out}`);
+    });
+  }
+  withDir((dir) => {
+    writeProdReadback(dir);
+    writeFileSync(join(dir, "verify-env.json"), "An error occurred (AccessDeniedException)");
+    assert.equal(run("readback", dir).code, 1, "an unreadable env is a STOP");
+  });
+});
+
+const GONE_FILES: Array<[string, string]> = [
+  ["gone-fn-cts-check-d5.out", "An error occurred (ResourceNotFoundException) when calling the GetFunction operation"],
+  ["gone-fn-cts-verify-d5.out", "An error occurred (ResourceNotFoundException) when calling the GetFunction operation"],
+  ["gone-fn-cts-publish-d5.out", "An error occurred (ResourceNotFoundException) when calling the GetFunction operation"],
+  ["gone-table-cts-receipts-d5.out", "An error occurred (ResourceNotFoundException) when calling the DescribeTable operation"],
+  ["gone-role-cts-check-d5-role.out", "An error occurred (NoSuchEntity) when calling the GetRole operation"],
+  ["gone-role-cts-tools-d5-role.out", "An error occurred (NoSuchEntity) when calling the GetRole operation"],
+  ["gone-role-cts-d5-tester.out", "An error occurred (NoSuchEntity) when calling the GetRole operation"],
+  ["gone-policy-cts-gateway-d5-invoke.out", "An error occurred (NoSuchEntity) when calling the GetRolePolicy operation"],
+];
+
+function writeGate0(dir: string) {
+  writeProdReadback(dir);
+  for (const [f, t] of GONE_FILES) writeFileSync(join(dir, f), t);
+  writeFileSync(join(dir, "check-env.json"), JSON.stringify(PROD_ENV));
+}
+
+test("gate0: PASS only when every D5 artefact is gone, cts-check is clean and the read-back passes", () => {
+  withDir((dir) => {
+    writeGate0(dir);
+    const ok = run("gate0", dir);
+    assert.equal(ok.code, 0, ok.out);
+  });
+  for (const [f] of GONE_FILES) {
+    withDir((dir) => {
+      writeGate0(dir);
+      writeFileSync(join(dir, f), '{"Table":{"TableName":"cts-receipts-d5","TableStatus":"ACTIVE"}}');
+      assert.equal(run("gate0", dir).code, 1, `${f} still present must STOP`);
+      writeFileSync(join(dir, f), "An error occurred (AccessDeniedException)");
+      assert.equal(run("gate0", dir).code, 1, `${f} unreadable must STOP, not pass`);
+    });
+  }
+  withDir((dir) => {
+    writeGate0(dir);
+    writeFileSync(join(dir, "check-env.json"), JSON.stringify({ ...PROD_ENV, CTS_D5_FIXTURE: "/var/task/d5-fixture.json" }));
+    assert.equal(run("gate0", dir).code, 1, "a D5 setting on production cts-check must STOP");
+  });
+  withDir((dir) => {
+    writeGate0(dir);
+    writeFileSync(join(dir, "target-aaa.json"), JSON.stringify({ name: "ctsVerify", status: "READY", lambdaArn: ARN("cts-verify-d5") }));
+    assert.equal(run("gate0", dir).code, 1, "a gateway target left on a D5 copy must STOP");
+  });
+});
+
+test("lambda: a direct production-tool payload is checked for the exact refusal", () => {
+  withDir((dir) => {
+    const base = join(dir, "c12-verify");
+    writeFileSync(`${base}.json`, JSON.stringify({ receiptId: "r", verdict: "HOLD", reason: "no_receipt" }));
+    assert.equal(run("lambda", base, "hold:no_receipt").code, 0);
+    assert.equal(run("lambda", base, "hold:wrong_issuer").code, 1);
+    writeFileSync(`${base}.json`, JSON.stringify({ receiptId: "r", verdict: "CLEAR" }));
+    assert.equal(run("lambda", base, "hold:no_receipt").code, 1, "a CLEAR from production for a D5 receipt is a STOP");
+    writeFileSync(`${base}.json`, JSON.stringify({ receiptId: "r", published: false, delivered: false, reason: "no_receipt" }));
+    assert.equal(run("lambda", base, "refused:no_receipt").code, 0);
+  });
+});

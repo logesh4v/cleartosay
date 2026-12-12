@@ -96,13 +96,77 @@ test("DEPLOY-PLAN D5: correlation by receipt id and request id; the draft is nev
     assert.ok(b.includes("AWS_PROFILE=cts-agent-invoker agentcore"), "gateway called as the invoker only");
     assert.ok(/d5\.mjs expect "\$E\/c\d+-\w+" \S+$/.test(b.trim()), "each call ends in a PASS/STOP check");
   }
-  assert.ok(bs.some((b) => b.includes("~/.aws/config.pre-d5") && b.includes("find ~/.aws/cli/cache")), "credential cleanup/restore");
 });
 
-test("AMPLIFY-WIRING-TODO opens with the cts-check-d5-gone gate", () => {
+test("R4-m1: D5 profiles live only in the D5-private config, and cache cleanup is scoped to D5 role sessions", () => {
+  const bs = blocks(read("DEPLOY-PLAN.md"));
+  for (const b of bs) {
+    // every use of a D5 profile selects the D5-private config on the same command
+    const uses = [...b.matchAll(/(--profile (?:"\$p"|cts-[a-z-]+)|AWS_PROFILE=cts-[a-z-]+)/g)];
+    for (const u of uses) {
+      const before = b.slice(Math.max(0, u.index! - 400), u.index!);
+      assert.ok(before.includes('AWS_CONFIG_FILE="$E/aws-config"'), `profile use without the D5 config: ${b.slice(0, 120)}`);
+    }
+    for (const m of b.matchAll(/aws configure set /g)) {
+      assert.ok(b.slice(Math.max(0, m.index! - 40), m.index!).includes('AWS_CONFIG_FILE="$E/aws-config"'), "aws configure set only into the D5 config");
+    }
+    assert.ok(!/~\/\.aws\/config\.pre-d5|mv [^;]*~\/\.aws\/config|-newer /.test(b), `no rewrite of ~/.aws/config, no time-based cache delete: ${b.slice(0, 120)}`);
+    if (b.includes("~/.aws/cli/cache") && b.includes("rm -f")) {
+      assert.ok(b.includes("grep -lE 'assumed-role/cts-(d5-tester|agent-invoker)/'"), "cache deletion only for D5 role sessions");
+    }
+  }
+  assert.ok(bs.some((b) => b.includes("~/.aws/cli/cache") && b.includes("home-config.sha256") && b.includes("OK: D5 cache files removed")), "D5.15 cleanup with unchanged-config check");
+});
+
+test("R4-B1/R4-M1: no D5 step writes a production tool Lambda; D5 functions use only the D5 table", () => {
+  const bs = blocks(read("DEPLOY-PLAN.md"));
+  const prodWrites = bs.filter((b) => /update-function-configuration --function-name cts-(verify|publish) /.test(b));
+  assert.equal(prodWrites.length, 1, "only the D3 allow-list setup writes a production tool Lambda");
+  assert.ok(prodWrites[0].includes("OK: allow-list"));
+  for (const b of bs) {
+    for (const m of b.matchAll(/--function-name (cts-[a-z0-9-]+) [^;&]*?--environment "Variables=\{([^}]*)\}"/g)) {
+      const fn = m[1];
+      const env = m[2];
+      if (fn.endsWith("-d5")) assert.ok(env.includes("CTS_RECEIPTS_TABLE=cts-receipts-d5"), `${fn} must use the D5 table`);
+      else assert.ok(!env.includes("cts-receipts-d5"), `production ${fn} must never get the D5 table`);
+    }
+  }
+});
+
+test("R4-M1: one always-run restore retargets to production and reads back; D5.0 retargets to the D5 copies", () => {
+  const md = read("DEPLOY-PLAN.md");
+  const bs = blocks(md);
+  const restore = bs.filter((b) => b.includes("retarget") && b.includes("agentcore.json prod"));
+  assert.equal(restore.length, 1);
+  assert.ok(/agentcore deploy; R=\$\(mktemp -d\);/.test(restore[0]), "the read-back runs even if the deploy fails");
+  assert.ok(restore[0].trim().endsWith('readback "$R" prod'));
+  assert.ok(/after every D5 STOP/.test(md) && /run D5\.14 and then D5\.15/.test(md), "owner told to run it after every STOP");
+  const toD5 = bs.filter((b) => b.includes("agentcore.json d5"));
+  assert.equal(toD5.length, 1);
+  assert.ok(toD5[0].includes('readback "$R" d5'));
+  assert.ok(md.indexOf("D5.0 Point the gateway") < md.indexOf("D5.1 Create a fresh evidence folder"), "retarget before the first session");
+});
+
+test("R4-B1: D6a's last check and Amplify Gate 0 are the same no-D5-receipt-reachable gate", () => {
+  const gate = (b: string) => b.includes("d5.mjs gate0");
+  const d6 = blocks(read("DEPLOY-PLAN.md")).filter(gate);
+  const amp = blocks(read("AMPLIFY-WIRING-TODO.md")).filter(gate);
+  assert.equal(d6.length, 1);
+  assert.equal(amp.length, 1);
+  assert.equal(d6[0], amp[0]);
+  for (const s of ["cts-check-d5 cts-verify-d5 cts-publish-d5", "describe-table --table-name cts-receipts-d5", "cts-check-d5-role cts-tools-d5-role cts-d5-tester", "--policy-name cts-gateway-d5-invoke", "--function-name cts-check ", "--function-name cts-verify ", "--function-name cts-publish ", "get-gateway-target"]) {
+    assert.ok(d6[0].includes(s), `gate reads ${s}`);
+  }
+  const md = read("DEPLOY-PLAN.md");
+  for (const del of ["delete-function --function-name cts-verify-d5", "delete-function --function-name cts-publish-d5", "delete-table --table-name cts-receipts-d5", "--policy-name cts-gateway-d5-invoke", "delete-role --role-name cts-tools-d5-role"]) {
+    assert.ok(md.includes(del), `D6a deletes: ${del}`);
+  }
+});
+
+test("AMPLIFY-WIRING-TODO opens with the no-D5-receipt-reachable gate", () => {
   const md = read("AMPLIFY-WIRING-TODO.md");
   const first = blocks(md)[0];
-  assert.ok(first.includes("get-function --function-name cts-check-d5") && first.includes("cts-check-d5-role") && first.includes("PASS"));
+  assert.ok(first.includes("d5.mjs gate0") && first.includes("cts-receipts-d5") && first.includes("cts-check-d5-role"));
   assert.ok(md.indexOf("Gate 0") < md.indexOf("## Intent"), "the gate comes before the wiring");
 });
 

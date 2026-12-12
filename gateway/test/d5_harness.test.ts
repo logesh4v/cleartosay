@@ -34,7 +34,7 @@ const DRAFT_B = "The talks cover Kiro and Bedrock.";
 
 test("team-a: a real CLEAR mints a receipt bound to team-a's own channel", async () => {
   const h = harness();
-  const out = await checkDraft({ draft: DRAFT_A }, { ...h, team: "team-a", now });
+  const out = await checkDraft({ draft: DRAFT_A }, { ...h, team: "team-a", issuer: "d5", now });
   assert.equal(out.verdict, "CLEAR");
   const r = await h.receiptStore.get(out.receiptId!);
   assert.equal(r!.team, "team-a");
@@ -43,7 +43,7 @@ test("team-a: a real CLEAR mints a receipt bound to team-a's own channel", async
 
 test("team-b: a real CLEAR mints a receipt bound to team-b's own channel", async () => {
   const h = harness();
-  const out = await checkDraft({ draft: DRAFT_B }, { ...h, team: "team-b", now });
+  const out = await checkDraft({ draft: DRAFT_B }, { ...h, team: "team-b", issuer: "d5", now });
   assert.equal(out.verdict, "CLEAR");
   const r = await h.receiptStore.get(out.receiptId!);
   assert.equal(r!.team, "team-b");
@@ -52,31 +52,31 @@ test("team-b: a real CLEAR mints a receipt bound to team-b's own channel", async
 
 test("unknown team fails closed to HOLD, no receipt", async () => {
   const h = harness();
-  const out = await checkDraft({ draft: DRAFT_A }, { ...h, team: "team-z", now });
+  const out = await checkDraft({ draft: DRAFT_A }, { ...h, team: "team-z", issuer: "d5", now });
   assert.equal(out.verdict, "HOLD");
   assert.equal(out.reason, "unknown_team");
 });
 
 test("a draft not in the fixture fails closed to HOLD (unknown markings), no receipt", async () => {
   const h = harness();
-  const out = await checkDraft({ draft: "Hall B has 999 seats." }, { ...h, team: "team-a", now });
+  const out = await checkDraft({ draft: "Hall B has 999 seats." }, { ...h, team: "team-a", issuer: "d5", now });
   assert.equal(out.verdict, "HOLD");
   assert.equal(out.receiptId, undefined);
 });
 
 test("cross-team: a team-a receipt is refused under team-b", async () => {
   const h = harness();
-  const minted = await checkDraft({ draft: DRAFT_A }, { ...h, team: "team-a", now });
+  const minted = await checkDraft({ draft: DRAFT_A }, { ...h, team: "team-a", issuer: "d5", now });
   assert.equal(minted.verdict, "CLEAR");
   // get_verification under team-b does not see it as CLEAR
-  const v = await getVerification({ receiptId: minted.receiptId! }, h.receiptStore, NOW + 1, "team-b");
+  const v = await getVerification({ receiptId: minted.receiptId! }, h.receiptStore, NOW + 1, "team-b", "d5");
   assert.equal(v.verdict, "HOLD");
   assert.equal(v.reason, "wrong_team");
   // publish under team-b refuses and delivers nothing
   let delivered = 0;
   const p = await publishPost(
     { receiptId: minted.receiptId!, text: DRAFT_A },
-    { store: h.receiptStore, deliver: async () => { delivered++; return { deliveryId: "x" }; }, expectedTeam: "team-b", now },
+    { store: h.receiptStore, deliver: async () => { delivered++; return { deliveryId: "x" }; }, expectedTeam: "team-b", acceptIssuer: "d5", now },
   );
   assert.equal(p.published, false);
   assert.equal(p.reason, "wrong_team");
@@ -85,8 +85,8 @@ test("cross-team: a team-a receipt is refused under team-b", async () => {
 
 test("wrong-channel: a receipt delivers only to its own stored channel, never a caller value", async () => {
   const h = harness();
-  const minted = await checkDraft({ draft: DRAFT_A }, { ...h, team: "team-a", now });
-  const v = await getVerification({ receiptId: minted.receiptId! }, h.receiptStore, NOW + 1, "team-a");
+  const minted = await checkDraft({ draft: DRAFT_A }, { ...h, team: "team-a", issuer: "d5", now });
+  const v = await getVerification({ receiptId: minted.receiptId! }, h.receiptStore, NOW + 1, "team-a", "d5");
   assert.equal(v.verdict, "CLEAR");
   let seenChannel = "";
   const p = await publishPost(
@@ -95,6 +95,7 @@ test("wrong-channel: a receipt delivers only to its own stored channel, never a 
       store: h.receiptStore,
       deliver: async (channel: string) => { seenChannel = channel; return { deliveryId: "d1" }; },
       expectedTeam: "team-a",
+      acceptIssuer: "d5",
       now,
     },
   );

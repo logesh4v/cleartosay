@@ -186,11 +186,11 @@ aws iam get-role-policy --role-name cts-check-role --policy-name cts-check-inlin
 
 It should list `dynamodb:PutItem` and `dynamodb:GetItem` on `cts-receipts`, and the three `bedrock:InvokeModel` statements of the global cross-Region inference policy (the Sydney inference profile, the Sydney foundation model, and the region-less global foundation model), each bound to the Nova 2 Lite global profile.
 
-Receipt-writer boundary (R3-m1): among the workload roles this build prepares, only `cts-check-role` (and, during D5 only, the disposable `cts-check-d5-role` from step 12) holds `dynamodb:PutItem` on the receipts table, and cts-check's code is the only application path that calls it. Account administrators (such as an owner IAM user with `AdministratorAccess`) can also write the table or change IAM; they are trusted and outside the application threat model, so this file does not claim account-wide exclusivity.
+Receipt-writer boundary (R3-m1): among the workload roles this build prepares, only `cts-check-role` (on `cts-receipts`) and, during D5 only, the disposable `cts-check-d5-role` from step 12 (on `cts-receipts-d5` only) hold `dynamodb:PutItem`, and cts-check's code is the only application path that calls it. Account administrators (such as an owner IAM user with `AdministratorAccess`) can also write the table or change IAM; they are trusted and outside the application threat model, so this file does not claim account-wide exclusivity.
 
 ---
 
-**12. Create the disposable D5 receipt-writer role (R3-B3).** It runs only the separate `cts-check-d5` function, which mints receipts from the two-team test fixture. Production cts-check never has fixture mode. DEPLOY-PLAN D6a deletes this role and its function right after D5, and `AMPLIFY-WIRING-TODO.md` refuses to start while either still exists.
+**12. Create the disposable D5 receipt-writer role (R3-B3).** It runs only the separate `cts-check-d5` function, which mints receipts (issuer `d5`) from the two-team test fixture into the separate table `cts-receipts-d5` (R4-B1). Production cts-check never has fixture mode. DEPLOY-PLAN D6a deletes this role and its function right after D5, and `AMPLIFY-WIRING-TODO.md` refuses to start while either still exists.
 
 ```
 aws iam create-role --role-name cts-check-d5-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-check-d5-lambda-trust.json
@@ -204,7 +204,7 @@ aws iam get-role --role-name cts-check-d5-role --query Role.Arn
 
 ---
 
-**13. Attach the D5 receipt-writer permissions (its own log group, write and read the receipt; no Bedrock).**
+**13. Attach the D5 receipt-writer permissions (its own log group, write and read a receipt in `cts-receipts-d5` only; no Bedrock).**
 
 ```
 F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-check-d5-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-check-d5-role --policy-name cts-check-d5-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
@@ -216,7 +216,53 @@ Check it worked:
 aws iam get-role-policy --role-name cts-check-d5-role --policy-name cts-check-d5-inline
 ```
 
-It should list `dynamodb:PutItem` and `dynamodb:GetItem` on `cts-receipts` and logs on `/aws/lambda/cts-check-d5` only.
+It should list `dynamodb:PutItem` and `dynamodb:GetItem` on `cts-receipts-d5` (not `cts-receipts`) and logs on `/aws/lambda/cts-check-d5` only.
+
+---
+
+**13a. Create the disposable D5 tool-copy role (R4-B1).** It runs only `cts-verify-d5` and `cts-publish-d5`, the D5 copies of the two gateway tools that the gateway targets point at during D5. DEPLOY-PLAN D6a deletes it.
+
+```
+aws iam create-role --role-name cts-tools-d5-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-tools-d5-lambda-trust.json
+```
+
+Check it worked:
+
+```
+aws iam get-role --role-name cts-tools-d5-role --query Role.Arn
+```
+
+---
+
+**13b. Attach the D5 tool-copy permissions (their two log groups, read and conditional-mark a receipt in `cts-receipts-d5` only, invoke the receiver function URL; no PutItem).**
+
+```
+F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-tools-d5-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-tools-d5-role --policy-name cts-tools-d5-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+```
+
+Check it worked:
+
+```
+aws iam get-role-policy --role-name cts-tools-d5-role --policy-name cts-tools-d5-inline
+```
+
+It should list `dynamodb:GetItem` and `dynamodb:UpdateItem` on `cts-receipts-d5` only, and the receiver invoke statements. There is no `dynamodb:PutItem`.
+
+---
+
+**13c. Let the gateway role invoke the D5 tool copies, as a separate inline policy that D6a deletes (R4-B1).** The production `cts-gateway-invoke` policy from step 3 is not changed.
+
+```
+F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-gateway-d5-invoke.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-gateway-role --policy-name cts-gateway-d5-invoke --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+```
+
+Check it worked:
+
+```
+aws iam get-role-policy --role-name cts-gateway-role --policy-name cts-gateway-d5-invoke
+```
+
+It should list `lambda:InvokeFunction` on `cts-verify-d5` and `cts-publish-d5` only.
 
 ---
 
@@ -331,4 +377,4 @@ It should list the exact `policy-engine/<engine id>` ARN (the real id), the real
 **Amplify compute-role wiring.** No Amplify app exists in this account yet
 (`PROBE.md` section 3), so there is nothing to wire. The step lives in
 `AMPLIFY-WIRING-TODO.md`, which begins with a gate that refuses to continue
-while `cts-check-d5` or its role still exists.
+while any D5 artefact still exists or the production tool path reads back wrong.

@@ -1,0 +1,38 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Logs",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": [
+        "arn:aws:logs:ap-southeast-2:633898796092:log-group:/aws/lambda/cts-verify-d5:*",
+        "arn:aws:logs:ap-southeast-2:633898796092:log-group:/aws/lambda/cts-publish-d5:*"
+      ]
+    },
+    {
+      "Sid": "D5ReadAndMarkReceiptOnly",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+      "Resource": "arn:aws:dynamodb:ap-southeast-2:633898796092:table/cts-receipts-d5"
+    },
+    {
+      "Sid": "InvokeReceiverFunctionUrl",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunctionUrl",
+      "Resource": "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-receiver",
+      "Condition": {
+        "StringEquals": { "lambda:FunctionUrlAuthType": "AWS_IAM" }
+      }
+    },
+    {
+      "Sid": "InvokeReceiverViaFunctionUrl",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-receiver",
+      "Condition": {
+        "Bool": { "lambda:InvokedViaFunctionUrl": "true" }
+      }
+    }
+  ]
+}

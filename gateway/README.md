@@ -19,6 +19,10 @@ here is deployed. All of it is in Sydney (`ap-southeast-2`), matching
    the workload roles this build prepares, **only `cts-check-role` holds
    `dynamodb:PutItem`** (plus the disposable `cts-check-d5-role` during D5 only),
    and cts-check is the only application code path that writes a receipt.
+   Every receipt carries a server-set `issuer` (`prod` from cts-check, `d5`
+   from cts-check-d5, compiled into each bundle); production verify/publish
+   accept only `prod`, and D5 receipts live in the separate table
+   `cts-receipts-d5` (R4-B1).
    Account administrators can also write the table or change IAM; they are
    trusted and outside the application threat model (R3-m1) (`src/checkTool.ts`, `../verifier/src/receipt.ts`).
 2. The agent calls the gateway tool **`get_verification(receiptId)`**, which
@@ -46,6 +50,8 @@ here is deployed. All of it is in Sydney (`ap-southeast-2`), matching
 | `src/sourceStore.ts` | `SourceStore` contract + in-memory fake (tests) |
 | `src/postgresSourceStore.ts` | the real Amplify Postgres source store (named seam, not built yet) |
 | `src/novaExtractor.ts` | the live Nova 2 Lite markings boundary (Bedrock Converse) |
+| `src/toolHandlers.ts` | shared verify/publish Lambda wiring, given each bundle's compiled-in issuer and table (R4-B1) |
+| `src/handlersToolsD5.ts` | disposable D5 tool copies cts-verify-d5 / cts-publish-d5 (table cts-receipts-d5, issuer d5 only) |
 | `src/fixtureSourceStore.ts` | D5 harness SourceStore (two-team bundled fixture; NOT the product) |
 | `src/fixtureExtractor.ts` | D5 harness Extractor (replays fixture markings; fails closed) |
 | `src/d5Fixture.ts` | loader + types for the D5 harness fixture |

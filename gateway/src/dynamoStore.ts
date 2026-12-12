@@ -5,7 +5,7 @@
 // ConditionalCheckFailedException is the refusal. The command inputs (key
 // schema, condition, values) are built by the pure helpers in dynamoCommands.ts
 // so they can be unit-tested without the SDK. Table schema: PK receiptId (S);
-// attributes textSha256 (S), team (S), channel (S), expiresAt (N, epoch
+// attributes textSha256 (S), team (S), issuer (S, R4-B1), channel (S), expiresAt (N, epoch
 // seconds, also the TTL attribute), used (BOOL), createdAt (N), usedAt (N).
 //
 // shortcut: markUsed collapses all non-success causes (missing, wrong sha,
@@ -20,8 +20,7 @@ import {
   UpdateItemCommand,
   ConditionalCheckFailedException,
 } from "@aws-sdk/client-dynamodb";
-import type { Receipt } from "../../verifier/src/receipt.ts";
-import type { ReceiptStore, MarkResult, MarkReason, MarkExpectation } from "./receiptStore.ts";
+import type { ReceiptStore, StoredReceipt, MarkResult, MarkReason, MarkExpectation } from "./receiptStore.ts";
 import { putReceiptInput, getReceiptInput, markUsedInput } from "./dynamoCommands.ts";
 
 export class DynamoReceiptStore implements ReceiptStore {
@@ -32,11 +31,11 @@ export class DynamoReceiptStore implements ReceiptStore {
     this.tableName = tableName;
   }
 
-  async put(r: Receipt): Promise<void> {
+  async put(r: StoredReceipt): Promise<void> {
     await this.client.send(new PutItemCommand(putReceiptInput(this.tableName, r)));
   }
 
-  async get(receiptId: string): Promise<Receipt | null> {
+  async get(receiptId: string): Promise<StoredReceipt | null> {
     const out = await this.client.send(new GetItemCommand(getReceiptInput(this.tableName, receiptId)));
     const i = out.Item;
     if (!i) return null;
@@ -44,6 +43,7 @@ export class DynamoReceiptStore implements ReceiptStore {
       receiptId,
       textSha256: i.textSha256?.S ?? "",
       team: i.team?.S ?? "",
+      issuer: i.issuer?.S ?? "", // a row with no issuer is refused by every tool
       channel: i.channel?.S ?? "",
       expiresAt: Number(i.expiresAt?.N ?? "0"),
       used: i.used?.BOOL ?? false,
@@ -67,6 +67,7 @@ export class DynamoReceiptStore implements ReceiptStore {
   private async classify(receiptId: string, expected: MarkExpectation): Promise<MarkReason> {
     const r = await this.get(receiptId);
     if (!r) return "no_receipt";
+    if (r.issuer !== expected.issuer) return "wrong_issuer";
     if (r.textSha256 !== expected.sha) return "sha_mismatch";
     if (r.team !== expected.team) return "wrong_team";
     if (r.expiresAt <= expected.nowSec) return "expired";

@@ -4,7 +4,7 @@
 
 import { createHash } from "node:crypto";
 import { issueReceipt } from "../../verifier/src/receipt.ts";
-import type { Receipt } from "../../verifier/src/receipt.ts";
+import type { StoredReceipt, Issuer } from "../src/receiptStore.ts";
 import type { VerifyResult, Verdict } from "../../verifier/src/types.ts";
 
 export function sha256(text: string): string {
@@ -26,16 +26,20 @@ export interface IssueArgs {
   channel?: string;
   ttlSeconds?: number;
   now?: () => number; // epoch seconds
+  issuer?: Issuer; // server-set issuer the minting function would write (default "prod")
 }
 
 // Issue a CLEAR receipt for `text`. Returns null if verdict is HOLD.
-export function clearReceipt(text: string, args: IssueArgs = {}): Receipt | null {
-  return issueReceipt(resultFor(text, "CLEAR"), {
+// The receipt carries issuer "prod" unless args.issuer says otherwise, as the
+// production cts-check would write it (R4-B1).
+export function clearReceipt(text: string, args: IssueArgs = {}): StoredReceipt | null {
+  const r = issueReceipt(resultFor(text, "CLEAR"), {
     team: args.team ?? "team-madurai",
     channel: args.channel ?? "https://hooks.example.org/clear",
     ttlSeconds: args.ttlSeconds ?? 3600,
     now: args.now,
   });
+  return r ? { ...r, issuer: args.issuer ?? "prod" } : null;
 }
 
 // A deliver mock that counts calls, for the "exactly once" assertion.

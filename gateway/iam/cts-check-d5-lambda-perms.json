@@ -11,7 +11,7 @@
       "Sid": "D5WriteReceiptOnClearOnly",
       "Effect": "Allow",
       "Action": ["dynamodb:PutItem", "dynamodb:GetItem"],
-      "Resource": "arn:aws:dynamodb:ap-southeast-2:633898796092:table/cts-receipts"
+      "Resource": "arn:aws:dynamodb:ap-southeast-2:633898796092:table/cts-receipts-d5"
     }
   ]
 }

@@ -12,7 +12,8 @@
 // channel (M1).
 
 import { createHash } from "node:crypto";
-import type { ReceiptStore, MarkReason } from "./receiptStore.ts";
+import type { ReceiptStore, MarkReason, Issuer } from "./receiptStore.ts";
+import { PROD_ISSUER } from "./receiptStore.ts";
 
 export type Verdict = "CLEAR" | "HOLD";
 
@@ -31,11 +32,15 @@ export interface GetVerificationOutput {
 // CLEAR only for a receipt that exists, belongs to the caller's tenant, is
 // unexpired and is unused. expectedTeam is the server-derived tenant; a receipt
 // id leaked from another team never returns CLEAR to this tenant's session (M1).
+// acceptIssuer is the one issuer this tool bundle accepts, compiled into the
+// bundle (production passes "prod"; only the D5 tool copies pass "d5"). It is
+// never read from the request or an env setting (R4-B1).
 export async function getVerification(
   input: GetVerificationInput,
   store: ReceiptStore,
   nowSec: number,
   expectedTeam: string,
+  acceptIssuer: Issuer = PROD_ISSUER,
 ): Promise<GetVerificationOutput> {
   if (!input || typeof input.receiptId !== "string" || input.receiptId.length === 0) {
     return { receiptId: String(input?.receiptId ?? ""), verdict: "HOLD", reason: "bad_request" };
@@ -45,6 +50,7 @@ export async function getVerification(
   }
   const r = await store.get(input.receiptId);
   if (!r) return { receiptId: input.receiptId, verdict: "HOLD", reason: "no_receipt" };
+  if (r.issuer !== acceptIssuer) return { receiptId: input.receiptId, verdict: "HOLD", reason: "wrong_issuer" };
   if (r.team !== expectedTeam) return { receiptId: input.receiptId, verdict: "HOLD", reason: "wrong_team" };
   if (r.expiresAt <= nowSec) return { receiptId: input.receiptId, verdict: "HOLD", reason: "expired" };
   if (r.used) return { receiptId: input.receiptId, verdict: "HOLD", reason: "already_used" };
@@ -67,6 +73,9 @@ export interface PublishDeps {
   deliver: (channel: string, text: string, receiptId: string) => Promise<Delivery>;
   // The caller's server-derived tenant. The receipt must belong to this team.
   expectedTeam: string;
+  // The one issuer this tool bundle accepts, compiled in (R4-B1). Defaults to
+  // "prod"; only the D5 tool copies pass "d5".
+  acceptIssuer?: Issuer;
   now?: () => number; // epoch seconds
 }
 
@@ -97,7 +106,7 @@ export async function publishPost(input: PublishInput, deps: PublishDeps): Promi
     return { receiptId: input.receiptId, published: false, delivered: false, reason: "no_tenant" };
   }
   const sha = createHash("sha256").update(input.text, "utf8").digest("hex");
-  const marked = await deps.store.markUsed(input.receiptId, { sha, team: deps.expectedTeam, nowSec });
+  const marked = await deps.store.markUsed(input.receiptId, { sha, team: deps.expectedTeam, issuer: deps.acceptIssuer ?? PROD_ISSUER, nowSec });
   if (!marked.ok) {
     return { receiptId: input.receiptId, published: false, delivered: false, reason: marked.reason };
   }
