@@ -394,3 +394,107 @@ test("R5-M1 cleanup: STOP while the config exists or any evidence file is or hol
     assert.equal(run("cleanup", C, E).code, 1, "config content anywhere in evidence must STOP");
   });
 });
+
+// ---- R6-M1: the durable run-state marker (active -> restored -> removed) ----
+
+function writeRestored(dir: string) {
+  writeD5Readback(dir);
+  writeProdReadback(dir);
+}
+
+function runPaths(root: string) {
+  const tmp = join(root, "cts-d5-tmp");
+  return { M: join(tmp, "run-state"), C: join(tmp, "aws-config"), E: join(root, "d5-evidence"), R: join(root, "readback") };
+}
+
+test("R6-M1 STOP in D5.0: the active marker is written before retarget, so D5.0 and D5.15 both refuse", () => {
+  withDir((root) => {
+    const { M, C } = runPaths(root);
+    const b = run("begin", M, C);
+    assert.equal(b.code, 0, b.out);
+    assert.equal(readFileSync(M, "utf8"), "active\n");
+    assert.equal(statSync(M).mode & 0o777, 0o600);
+    assert.equal(statSync(join(root, "cts-d5-tmp")).mode & 0o777, 0o700);
+    // retarget/deploy fails here: nothing else ran.
+    assert.equal(run("begin", M, C).code, 1, "D5.0 again must STOP");
+    assert.equal(run("finish", M, C).code, 1, "D5.15 without D5.14 must STOP");
+    assert.equal(readFileSync(M, "utf8"), "active\n", "the marker survives");
+  });
+});
+
+test("R6-M1 STOP in D5.1: still no config, but the active marker blocks D5.0 until D5.14 passes", () => {
+  withDir((root) => {
+    const { M, C, R } = runPaths(root);
+    assert.equal(run("begin", M, C).code, 0);
+    assert.ok(!existsSync(C), "D5.1 runs before D5.2 writes the config");
+    assert.equal(run("begin", M, C).code, 1, "D5.0 again must STOP with no config present");
+    mkdirSync(R);
+    writeRestored(R);
+    writeFileSync(join(R, "verify-d5-env.json"), JSON.stringify({ ...D5_ENV, CTS_TEAM: "team-b" }));
+    assert.equal(run("restored", R, M).code, 1, "a failing D5.14 read-back STOPs");
+    assert.equal(readFileSync(M, "utf8"), "active\n", "a failing D5.14 never marks restored");
+    assert.equal(run("finish", M, C).code, 1);
+  });
+});
+
+test("R6-M1 D5.15 without D5.14: config and marker are kept and D5.0 stays refused", () => {
+  withDir((root) => {
+    const { M, C, E } = runPaths(root);
+    assert.equal(run("begin", M, C).code, 0);
+    mkdirSync(E);
+    assert.equal(run("awsconfig", C, E).code, 0, "D5.2 writes the config next to the marker");
+    assert.equal(readFileSync(M, "utf8"), "active\n");
+    const f = run("finish", M, C);
+    assert.equal(f.code, 1, f.out);
+    assert.ok(existsSync(C) && existsSync(M), "nothing deleted");
+    assert.equal(run("begin", M, C).code, 1);
+    rmSync(M);
+    assert.equal(run("begin", M, C).code, 1, "a leftover config alone still refuses D5.0");
+  });
+});
+
+test("R6-M1 good path: D5.14 PASS -> restored, D5.15 removes config + marker, then D5.0 may start", () => {
+  withDir((root) => {
+    const { M, C, E, R } = runPaths(root);
+    assert.equal(run("begin", M, C).code, 0);
+    mkdirSync(E);
+    assert.equal(run("awsconfig", C, E).code, 0);
+    mkdirSync(R);
+    writeRestored(R);
+    const r = run("restored", R, M);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(readFileSync(M, "utf8"), "restored\n");
+    assert.equal(run("begin", M, C).code, 1, "restored is not finished: D5.0 still needs D5.15");
+    const f = run("finish", M, C);
+    assert.equal(f.code, 0, f.out);
+    assert.ok(!existsSync(C) && !existsSync(M));
+    assert.equal(run("cleanup", C, E).code, 0);
+    const again = run("begin", M, C);
+    assert.equal(again.code, 0, again.out);
+    assert.equal(readFileSync(M, "utf8"), "active\n");
+  });
+  withDir((root) => {
+    const { M, C } = runPaths(root);
+    mkdirSync(join(root, "cts-d5-tmp"));
+    writeFileSync(M, "garbage\n");
+    assert.equal(run("finish", M, C).code, 1, "an unknown marker state is a STOP");
+    assert.ok(existsSync(M));
+  });
+});
+
+test("R6-M1 D6a: only a Gate 0 PASS removes an active marker", () => {
+  withDir((root) => {
+    const { M, C, R } = runPaths(root);
+    assert.equal(run("begin", M, C).code, 0);
+    mkdirSync(R);
+    writeGate0(R);
+    writeFileSync(join(R, "gone-fn-cts-verify-d5.out"), "{}");
+    assert.equal(run("gate0", R, M).code, 1);
+    assert.equal(readFileSync(M, "utf8"), "active\n", "a failing Gate 0 keeps the marker");
+    writeGate0(R);
+    const g = run("gate0", R, M);
+    assert.equal(g.code, 0, g.out);
+    assert.ok(!existsSync(M));
+    assert.equal(run("begin", M, C).code, 0, "after D6a Gate 0 PASS a new D5 may start");
+  });
+});

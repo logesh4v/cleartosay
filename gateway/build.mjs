@@ -7,7 +7,7 @@
 //
 // R4-m2: nothing is external. The exact @aws-sdk clients and credential
 // providers pinned in package-lock.json (client-dynamodb, client-bedrock-runtime,
-// credential-providers, all 3.600.0) are bundled into each file, so a function
+// credential-providers, all 3.1189.0 since R6-M2) are bundled into each file, so a function
 // never resolves the SDK the Lambda runtime happens to ship, and the packaged
 // test (test/packaged_handler.test.ts, which imports each bundle from a task
 // dir with no node_modules) runs the same dependency set as the deployed zip.

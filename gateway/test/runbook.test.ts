@@ -99,6 +99,7 @@ test("DEPLOY-PLAN D5: correlation by receipt id and request id; the draft is nev
 });
 
 const D5_CFG = "C=/Users/logesh/.cts-d5-tmp/aws-config;";
+const D5_MARK = "M=/Users/logesh/.cts-d5-tmp/run-state;";
 
 test("R4-m1/R5-M1: D5 profiles live only in the generated config outside the evidence, and cache cleanup is scoped to D5 role sessions", () => {
   const bs = blocks(read("DEPLOY-PLAN.md"));
@@ -126,7 +127,10 @@ test("R4-m1/R5-M1: D5 profiles live only in the generated config outside the evi
   const cleanup = bs.filter((b) => b.includes("OK: D5 config deleted"));
   assert.equal(cleanup.length, 1, "D5.15 cleanup");
   const c = cleanup[0];
-  assert.ok(c.startsWith(`E=/Users/logesh/.kiro/crew/workspace/cleartosay/d5-evidence; ${D5_CFG} rm -f "$C";`), "D5.15 deletes the config first");
+  assert.ok(c.startsWith(`E=/Users/logesh/.kiro/crew/workspace/cleartosay/d5-evidence; ${D5_CFG} ${D5_MARK} find ~/.aws/cli/cache`), "D5.15 always removes the D5 cache files first");
+  // R6-M1: the config is deleted only through `finish` (state restored or no marker), never a bare rm.
+  assert.ok(!/rm -f "\$C"/.test(c), "D5.15 never deletes the config outside d5.mjs finish");
+  assert.ok(c.indexOf('finish "$M" "$C"') > 0 && c.indexOf('finish "$M" "$C"') < c.indexOf('cleanup "$C" "$E"'), "finish gates the cleanup check");
   assert.ok(c.includes('d5.mjs cleanup "$C" "$E"') && c.includes('"$E/home-config-after.sha256"') && c.includes("home-config.sha256") && c.includes("~/.aws/cli/cache"), "D5.15 checks deletion, evidence, hash before/after and caches");
   const md = read("DEPLOY-PLAN.md");
   assert.ok(/D5\.15 Credential cleanup \(always run, even after a STOP/.test(md));
@@ -153,7 +157,7 @@ test("R4-M1: one always-run restore retargets to production and reads back; D5.0
   const restore = bs.filter((b) => b.includes("retarget") && b.includes("agentcore.json prod"));
   assert.equal(restore.length, 1);
   assert.ok(/agentcore deploy; R=\$\(mktemp -d\);/.test(restore[0]), "the read-back runs even if the deploy fails");
-  assert.ok(restore[0].trim().endsWith('restored "$R"'));
+  assert.ok(restore[0].startsWith(`${D5_MARK} cd `) && restore[0].trim().endsWith('restored "$R" "$M"'), "D5.14 marks the run restored only through the read-back (R6-M1)");
   assert.ok(/after every D5 STOP/.test(md) && /run D5\.14 and then D5\.15/.test(md), "owner told to run it after every STOP");
   // R5-m1: D5.14 restores both D5 copies to team-a with the allow-list (each
   // step `;`-chained so a failure still reaches the read-back) and reads them back.
@@ -167,7 +171,10 @@ test("R4-M1: one always-run restore retargets to production and reads back; D5.0
   assert.equal(toD5.length, 1);
   assert.ok(toD5[0].trim().endsWith('readback "$R" d5; else echo "STOP: retarget or deploy failed; run D5.14 now"; fi'));
   for (const f of ["verify-d5-env.json", "publish-d5-env.json"]) assert.ok(toD5[0].includes(`> "$R/${f}"`), `D5.0 reads back ${f}`);
-  assert.ok(toD5[0].startsWith('if [ -e /Users/logesh/.cts-d5-tmp/aws-config ]; then echo "STOP'), "D5.0 refuses to start while a stopped run is not cleaned up");
+  // R6-M1: D5.0 writes the active marker (refusing any marker or config) before retarget.
+  assert.ok(toD5[0].startsWith(`${D5_MARK} ${D5_CFG} if ! aws configure list --profile default`), "D5.0 opens with the source-profile check (R6-m2)");
+  const begin = toD5[0].indexOf('elif ! node /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/scripts/d5.mjs begin "$M" "$C"; then echo "STOP');
+  assert.ok(begin > 0 && begin < toD5[0].indexOf("retarget"), "D5.0 refuses to start while a stopped run is not cleaned up, before any target change");
   assert.ok(/re-run D5 from D5\.0 only\s+once D5\.14 and D5\.15 have both printed PASS/.test(md) && /or go straight to D6a/.test(md), "the two ways on after a STOP are stated");
   assert.ok(md.indexOf("D5.0 Point the gateway") < md.indexOf("D5.1 Create a fresh evidence folder"), "retarget before the first session");
 });
@@ -179,6 +186,7 @@ test("R4-B1: D6a's last check and Amplify Gate 0 are the same no-D5-receipt-reac
   assert.equal(d6.length, 1);
   assert.equal(amp.length, 1);
   assert.equal(d6[0], amp[0]);
+  assert.ok(d6[0].trim().endsWith('gate0 "$R" /Users/logesh/.cts-d5-tmp/run-state'), "Gate 0 PASS clears the D5 run marker (R6-M1)");
   for (const s of ["cts-check-d5 cts-verify-d5 cts-publish-d5", "describe-table --table-name cts-receipts-d5", "cts-check-d5-role cts-tools-d5-role cts-d5-tester", "--policy-name cts-gateway-d5-invoke", "--function-name cts-check ", "--function-name cts-verify ", "--function-name cts-publish ", "get-gateway-target"]) {
     assert.ok(d6[0].includes(s), `gate reads ${s}`);
   }
@@ -203,4 +211,17 @@ test("only the two receipt-writer roles hold dynamodb:PutItem (R3-m1 boundary)",
 test("the committed AgentCore project is the empty `agentcore create` state", () => {
   const j = JSON.parse(read("ctsgateway/agentcore/agentcore.json"));
   assert.deepEqual(j, { name: "ctsgateway", version: 2, managedBy: "CDK" });
+});
+
+test("R6-m2: no runbook asks for keys to be added; D5 fails closed unless default already reads ~/.aws/credentials", () => {
+  for (const doc of [...DOCS, "README.md"]) {
+    const t = read(doc);
+    assert.ok(!/(long-lived|session) keys|keys for `?default`? in ~\/\.aws\/credentials/.test(t), `${doc} must not tell the owner to add keys`);
+  }
+  const bs = blocks(read("DEPLOY-PLAN.md"));
+  const d50 = bs.filter((b) => b.includes("agentcore.json d5"))[0];
+  const check = "if ! aws configure list --profile default 2>/dev/null | grep -E '^ *access_key ' | grep -q 'shared-credentials-file'; then echo \"STOP";
+  assert.ok(d50.includes(check) && d50.indexOf(check) < d50.indexOf(" begin "), "the source check runs before the marker or any change");
+  for (const b of bs) assert.ok(!/aws_access_key_id|>>? ?~\/\.aws\/credentials|aws configure set/.test(b), `no block writes credentials: ${b.slice(0, 80)}`);
+  assert.ok(/existing compatible source profile/.test(read("DEPLOY-PLAN.md")));
 });

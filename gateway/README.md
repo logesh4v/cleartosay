@@ -105,9 +105,13 @@ npm run build
 ```
 
 See `DEPLOY-PLAN.md` D0 for the zip commands. `node_modules/` and `dist/` are
-git-ignored; `package-lock.json` is committed and pins every dependency. The
-bundle externalises `@aws-sdk/*`; the nodejs22.x runtime provides them, including
-`@aws-sdk/client-bedrock-runtime`, which `novaExtractor.ts` dynamically imports
-only inside its one Bedrock Converse call (so `node --test` needs nothing
-installed). The generated `.filled` policy copies (OWNER-IAM 18/19) are
+git-ignored; `package-lock.json` is committed and pins every dependency. Nothing
+is external (R4-m2, R6-m1): `build.mjs` bundles the pinned `@aws-sdk/*` clients
+(3.1189.0), the credential providers and the direct `@smithy/*` packages into
+each file, so a deployed function never uses the SDK copy the nodejs22.x
+runtime ships. `test/packaged_handler.test.ts` imports every bundle from a task
+directory with no `node_modules` above it and checks the inlined SDK versions
+against `package-lock.json`. `novaExtractor.ts` still imports
+`@aws-sdk/client-bedrock-runtime` dynamically inside its one Bedrock Converse
+call, so the unit tests that do not reach that call need nothing installed. The generated `.filled` policy copies (OWNER-IAM 18/19) are
 git-ignored too.

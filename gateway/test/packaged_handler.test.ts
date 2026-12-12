@@ -160,18 +160,41 @@ test("R4-m2: every bundle is self-contained and its inlined SDK versions equal p
   assert.ok(noModulesAbove(root), "the task dirs have no node_modules to fall back on");
   for (const f of ["handlers.mjs", "checkd5.mjs", "toolsd5.mjs", "receiver.mjs"]) {
     const src = readFileSync(join(GATEWAY, "dist", f), "utf8");
-    assert.ok(!/(from|import\(|require\()\s*"@(aws-sdk|smithy)\//.test(src), `${f} imports an external SDK package`);
+    // R6-M2: SDK 3.1189 carries `[require("@aws-sdk/signature-v4-crt");]` inside
+    // an Error message string (not code); a leading `[` marks that text.
+    assert.ok(!/(?<!\[)(from|import\(|require\()\s*"@(aws-sdk|smithy)\//.test(src), `${f} imports an external SDK package`);
   }
-  const inlined = (file: string, pkg: string) => {
-    const src = readFileSync(join(GATEWAY, "dist", file), "utf8");
-    const m = new RegExp(`name: "${pkg.replace("/", "\\/")}",\\n\\s+description: [^\\n]*\\n\\s+version: "([^"]+)"`).exec(src);
+  // R6-M2: since 3.1xxx the clients no longer inline their package.json; each
+  // dist-cjs/index.js carries `var version = "..."` (3.1189.0 publishes
+  // "3.1188.0" there, an upstream quirk). So the bundle's client module must
+  // carry the same version string as the INSTALLED package's dist, and the
+  // installed package must be the version package-lock.json pins.
+  const versionAfter = (src: string, marker: string) => {
+    const at = src.indexOf(marker);
+    const m = at < 0 ? null : /var version = "([^"]+)";/.exec(src.slice(at));
     return m ? m[1] : null;
   };
+  const installed = (pkg: string) => {
+    const dir = join(GATEWAY, "node_modules", pkg);
+    assert.equal(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version, lockVersion(pkg), `installed ${pkg} is the locked version`);
+    return versionAfter(readFileSync(join(dir, "dist-cjs", "index.js"), "utf8"), "");
+  };
+  const inlined = (file: string, pkg: string) => versionAfter(readFileSync(join(GATEWAY, "dist", file), "utf8"), `// node_modules/${pkg}/dist-cjs/index.js`);
+  const ddb = installed("@aws-sdk/client-dynamodb");
+  assert.ok(ddb, "installed client-dynamodb dist carries its version");
   for (const file of ["handlers.mjs", "checkd5.mjs", "toolsd5.mjs"]) {
-    assert.equal(inlined(file, "@aws-sdk/client-dynamodb"), lockVersion("@aws-sdk/client-dynamodb"), `${file} client-dynamodb`);
+    assert.equal(inlined(file, "@aws-sdk/client-dynamodb"), ddb, `${file} client-dynamodb`);
   }
-  assert.equal(inlined("handlers.mjs", "@aws-sdk/client-bedrock-runtime"), lockVersion("@aws-sdk/client-bedrock-runtime"));
-  assert.equal(lockVersion("@aws-sdk/credential-providers"), "3.600.0");
+  const brt = installed("@aws-sdk/client-bedrock-runtime");
+  assert.ok(brt, "installed client-bedrock-runtime dist carries its version");
+  assert.equal(inlined("handlers.mjs", "@aws-sdk/client-bedrock-runtime"), brt);
+  // R6-M2: the three SDK pins move together, and package.json pins what the lock holds.
+  const pkg = JSON.parse(readFileSync(join(GATEWAY, "package.json"), "utf8"));
+  for (const p of ["@aws-sdk/client-dynamodb", "@aws-sdk/client-bedrock-runtime", "@aws-sdk/credential-providers"]) {
+    assert.equal(lockVersion(p), "3.1189.0", `${p} lock version`);
+    assert.equal(pkg.dependencies[p], lockVersion(p), `${p} package.json pin`);
+  }
+  for (const p of ["@smithy/protocol-http", "@smithy/signature-v4"]) assert.equal(pkg.dependencies[p], lockVersion(p), `${p} package.json pin`);
   for (const file of ["handlers.mjs", "toolsd5.mjs"]) {
     assert.ok(readFileSync(join(GATEWAY, "dist", file), "utf8").includes("fromNodeProviderChain"), `${file} bundles the credential provider`);
   }

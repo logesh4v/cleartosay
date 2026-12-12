@@ -26,8 +26,15 @@
 //   node d5.mjs readback <dir> [prod|d5]
 //                                      production tool env + gateway target read-back (R4-M1);
 //                                      d5 mode also requires both D5-copy envs exact (R5-m1).
-//   node d5.mjs restored <dir>         D5.14: readback prod + both D5-copy envs back on team-a (R5-m1).
-//   node d5.mjs gate0 <dir>            no D5 receipt reachable: D5 artefacts gone + readback prod.
+//   node d5.mjs restored <dir> [marker]
+//                                      D5.14: readback prod + both D5-copy envs back on team-a (R5-m1);
+//                                      on PASS an active run marker becomes restored (R6-M1).
+//   node d5.mjs begin <marker> <cfg>   D5.0: STOP if a run marker or the D5 config exists, else
+//                                      write the marker as active before any target change (R6-M1).
+//   node d5.mjs finish <marker> <cfg>  D5.15: delete the D5 config and the marker only when the
+//                                      marker is restored (or absent); active is a STOP (R6-M1).
+//   node d5.mjs gate0 <dir> [marker]   no D5 receipt reachable: D5 artefacts gone + readback prod;
+//                                      on PASS the run marker is removed (D6a, R6-M1).
 //   node d5.mjs awsconfig <cfg> <evidenceDir>
 //                                      writes the minimal generated D5 CLI config (mode 0600,
 //                                      never inside the evidence folder) and records only the
@@ -40,7 +47,7 @@
 // The draft is NEVER changed for correlation: correlation is the receipt id
 // cts-check-d5 returned plus the Lambda request id from its log tail.
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, chmodSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, chmodSync, statSync, rmSync } from "node:fs";
 import { dirname, resolve, sep, basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -202,12 +209,22 @@ function main(argv) {
     pass(r.summary);
   }
   if (cmd === "restored") {
-    const r = restored(a);
+    const r = b ? markRestored(b, a) : restored(a);
+    if (r.problems.length) stop(r.problems.join("; "));
+    pass(r.summary);
+  }
+  if (cmd === "begin") {
+    const r = beginRun(a, b);
+    if (r.problems.length) stop(r.problems.join("; "));
+    pass(r.summary);
+  }
+  if (cmd === "finish") {
+    const r = finishRun(a, b);
     if (r.problems.length) stop(r.problems.join("; "));
     pass(r.summary);
   }
   if (cmd === "gate0") {
-    const r = gate0(a);
+    const r = gate0Clear(a, b);
     if (r.problems.length) stop(r.problems.join("; "));
     pass(r.summary);
   }
@@ -226,7 +243,7 @@ function main(argv) {
     if (p.length) stop(p.join("; "));
     pass(`D5 config ${a} is gone and no evidence file holds an AWS config`);
   }
-  stop(`usage: d5.mjs mint|nomint|body|expect|count|lambda|retarget|readback|restored|gate0|awsconfig|checkconfig|cleanup ...`);
+  stop(`usage: d5.mjs mint|nomint|body|expect|count|lambda|retarget|readback|restored|begin|finish|gate0|awsconfig|checkconfig|cleanup ...`);
 }
 
 // ---------------------------------------------------------------------------
@@ -331,6 +348,70 @@ export function restored(dir) {
   const host = /^https:\/\/([a-z0-9]+\.lambda-url\.ap-southeast-2\.on\.aws)\/$/.exec(url);
   d5CopyEnvs(dir, host ? host[1] : "?", problems);
   return { problems, summary: `${rb.summary}; D5 copies back on cts-receipts-d5/team-a with the allow-list` };
+}
+
+// ---------------------------------------------------------------------------
+// R6-M1: the durable D5 run-state marker. D5.0 writes `active` BEFORE it
+// changes any gateway target; D5.14 turns it into `restored` only after
+// `restored(dir)` passes; D5.15 deletes the generated config and the marker
+// only from `restored` (an `active` marker is a STOP and nothing is deleted);
+// D5.0 refuses to start while any marker or a generated config exists. D6a's
+// Gate 0 PASS is the other way out: it removes the marker (D5 is torn down).
+// With no marker no D5 run is in progress (never started, or D6a passed), so
+// D5.15 may delete a leftover config.
+
+export const RUN_STATES = ["active", "restored"];
+
+export function readRunState(marker) {
+  if (!existsSync(marker)) return null;
+  return readFileSync(marker, "utf8").trim();
+}
+
+function writeRunState(marker, state, flag) {
+  mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
+  chmodSync(dirname(marker), 0o700);
+  writeFileSync(marker, state + "\n", { mode: 0o600, flag });
+  chmodSync(marker, 0o600);
+}
+
+// D5.0: refuse while any marker or config exists, else write `active`.
+export function beginRun(marker, cfg) {
+  if (!marker || !cfg) return { problems: ["usage: begin <marker> <cfg>"] };
+  const s = readRunState(marker);
+  if (s !== null) return { problems: [`D5 run marker ${marker} exists (state ${s || "empty"}); run D5.14 until PASS and then D5.15, or D6a`] };
+  if (existsSync(cfg)) return { problems: [`the D5 config ${cfg} from an earlier run still exists; run D5.15 (or D6a, then D5.15)`] };
+  writeRunState(marker, "active", "wx");
+  return { problems: [], summary: `D5 run marker ${marker} = active` };
+}
+
+// D5.14: the restore read-back must pass; then an active marker becomes restored.
+export function markRestored(marker, dir) {
+  const r = restored(dir);
+  if (r.problems.length) return { problems: r.problems };
+  const s = readRunState(marker);
+  if (s === null) return { problems: [], summary: `${r.summary}; no D5 run marker (no run in progress)` };
+  if (!RUN_STATES.includes(s)) return { problems: [`D5 run marker ${marker} holds [${s.slice(0, 40)}], not active or restored`] };
+  writeRunState(marker, "restored", "w");
+  return { problems: [], summary: `${r.summary}; D5 run marker = restored` };
+}
+
+// D5.15: delete the config and the marker only from `restored` (or no marker).
+export function finishRun(marker, cfg) {
+  if (!marker || !cfg) return { problems: ["usage: finish <marker> <cfg>"] };
+  const s = readRunState(marker);
+  if (s !== null && s !== "restored") return { problems: [`D5 run marker is [${s.slice(0, 40)}], not restored: D5.14 has not passed for this run; nothing deleted`] };
+  rmSync(cfg, { force: true });
+  if (s !== null) rmSync(marker, { force: true });
+  return { problems: [], summary: s === null ? `no D5 run marker; D5 config ${cfg} removed if present` : `D5 run marker was restored; D5 config and marker removed` };
+}
+
+// D6a / Amplify Gate 0: a Gate 0 PASS removes the marker whatever its state.
+export function gate0Clear(dir, marker) {
+  const g = gate0(dir);
+  if (g.problems.length || !marker) return g;
+  const had = readRunState(marker);
+  rmSync(marker, { force: true });
+  return { problems: [], summary: `${g.summary}${had === null ? "" : `; D5 run marker (${had}) removed`}` };
 }
 
 // ---------------------------------------------------------------------------
