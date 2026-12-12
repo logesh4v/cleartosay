@@ -1598,6 +1598,63 @@ function nounRole(text: string, sp: Span, toks: Tok[]): NounRole {
   return { det: "NONE", noun: slice };
 }
 
+// REDTEAM34 fix B: a determiner before a DECLARED proper entity (a configured
+// alias that is not declared common and has a declared form in
+// Policy.properForms) is not grammar to strip. It is valid only when the
+// admin declared the determiner-led form itself ("the lead organiser" =>
+// "The Lead Organiser"); otherwise the clause HOLDs, so "The Asha" and
+// "Our Hall A" never type as "Asha" and "Hall A". Checked on every entity
+// role (subject, object, recipient, topic item), with the determiner inside
+// the span or the token directly before it, before entityIdentity or
+// nounRole can drop it. Generic and declared-common nouns ("the workshop")
+// keep their existing path. A noun is proper here when it, or any
+// determiner-led form of it, is declared. "that" directly before a span is a report
+// complementiser and is never typed as a determiner there; uncovered, it
+// still HOLDs through the leftover check.
+const ENTITY_DETERMINER_WORDS: ReadonlySet<string> = new Set([
+  ...Object.keys(DETERMINER), ...ROLE_DETERMINERS, ...POSSESSIVE_DETERMINERS,
+  "that", "these", "those",
+]);
+function declaredProperForm(lookup: string, policy: Policy): string | undefined {
+  if (!Object.hasOwn(policy.aliases, lookup) || policy.caseInsensitive?.includes(lookup)) return undefined;
+  const f = Object.hasOwn(policy.properForms ?? {}, lookup) ? policy.properForms![lookup] : undefined;
+  return typeof f === "string" ? f : undefined;
+}
+function properDeterminer(text: string, list: readonly NamedSpan[], toks: Tok[], policy: Policy): string | null {
+  for (const n of list) {
+    if (!ENTITY_ROLES.has(n.role)) continue;
+    const words = text.slice(n.span.start, n.span.end).trim().split(/\s+/).filter(Boolean);
+    let det: string | null = null;
+    let noun = words.join(" ");
+    if (words.length > 1 && ENTITY_DETERMINER_WORDS.has(words[0].toLowerCase())) {
+      det = words[0].toLowerCase();
+      noun = words.slice(1).join(" ");
+    } else {
+      const prev = [...toks].reverse().find((t) => t.end <= n.span.start);
+      if (prev && prev.low !== "that" && ENTITY_DETERMINER_WORDS.has(prev.low) && /^\s+$/.test(text.slice(prev.end, n.span.start))) det = prev.low;
+    }
+    const low = noun.toLowerCase();
+    // the mirror: a name declared ONLY in a determiner-led form ("The North
+    // Desk") written without any determiner does not silently match it
+    if (!det) {
+      if (declaredProperForm(low, policy) === undefined
+        && [...ENTITY_DETERMINER_WORDS].some((w) => declaredProperForm(`${w} ${low}`, policy) !== undefined)) {
+        return "determiner missing before proper name";
+      }
+      continue;
+    }
+    // proper when the noun itself, or any determiner-led form of it, is a
+    // declared proper alias ("Our North Desk" when only "the north desk" is)
+    const proper = declaredProperForm(low, policy) !== undefined
+      || [...ENTITY_DETERMINER_WORDS].some((w) => declaredProperForm(`${w} ${low}`, policy) !== undefined);
+    if (!proper) continue;
+    const whole = declaredProperForm(`${det} ${low}`, policy);
+    if (whole !== undefined && whole.split(/\s+/)[0].toLowerCase() === det) continue;
+    return `determiner before proper name: ${det}`;
+  }
+  return null;
+}
+
 // Hard subordinators always fail closed. "that" (report frame) and when/who/which
 // (condition) are handled separately and excluded here.
 const HARD_SUBORDINATORS = SUBORDINATORS.filter((w) => !["when", "who", "which", "that"].includes(w));
@@ -2247,10 +2304,21 @@ function isMonthOrWeekday(w: string): boolean {
 // REDTEAM4 invariant 6: material-link identity. The material nouns of a LINK
 // clause ("agenda", "slides", "recording") outside the destination span are
 // part of the compared link identity, never discarded.
-export const MATERIAL_NOUNS = new Set([
-  "slides", "slide", "recording", "recordings", "signup", "signups", "handbook",
-  "handbooks", "guide", "guides", "form", "forms", "agenda", "agendas",
-]);
+// REDTEAM34 fix A: ONE closed table of link lead-in heads (material nouns plus
+// link/links) with grammatical number and, for a singular head, the
+// indefinite-article form it takes ("a slide", "an agenda"). No pronunciation
+// is guessed: a word outside this table never licenses "a"/"an".
+export const LINK_HEAD_TABLE: Readonly<Record<string, { num: "sg" | "pl"; art?: "a" | "an" }>> = {
+  link: { num: "sg", art: "a" }, links: { num: "pl" },
+  slide: { num: "sg", art: "a" }, slides: { num: "pl" },
+  recording: { num: "sg", art: "a" }, recordings: { num: "pl" },
+  signup: { num: "sg", art: "a" }, signups: { num: "pl" },
+  handbook: { num: "sg", art: "a" }, handbooks: { num: "pl" },
+  guide: { num: "sg", art: "a" }, guides: { num: "pl" },
+  form: { num: "sg", art: "a" }, forms: { num: "pl" },
+  agenda: { num: "sg", art: "an" }, agendas: { num: "pl" },
+};
+export const MATERIAL_NOUNS = new Set(Object.keys(LINK_HEAD_TABLE).filter((w) => w !== "link" && w !== "links"));
 function linkMaterial(toks: Tok[], linkSpan: Span, list: readonly NamedSpan[]): { material: string; ranges: Array<[number, number]> } {
   const outside = toks.filter((t) => t.end <= linkSpan.start || t.start >= linkSpan.end);
   const ranges: Array<[number, number]> = [];
@@ -2273,11 +2341,23 @@ function linkMaterial(toks: Tok[], linkSpan: Span, list: readonly NamedSpan[]): 
     if (["the", "a", "an"].includes(pre[0].low)) { lead.push([pre[0].start, pre[0].end]); i = 1; }
     // modifiers may be compared EVENT_VOCAB residue ("livestream"); the
     // head noun directly before the copula is a material or link noun
+    const art = lead.length ? pre[0].low : null;
+    const firstNoun = i;
     while (i < pre.length && (isMat(pre[i]) || EVENT_VOCAB.has(pre[i].low))) i++;
-    const head = pre[i - 1];
+    const head = i > firstNoun ? pre[i - 1] : undefined;
     const cop = pre[i];
-    const plural = !!head && /s$/.test(head.low);
-    if (head && isMat(head) && cop && cop.low === (plural ? "are" : "is")) {
+    // REDTEAM34 fix A: number and article come from LINK_HEAD_TABLE only. The
+    // copula agrees with the head's number; "a"/"an" requires every
+    // material/link noun of the lead-in to be singular and the word right
+    // after the article to be a table word taking exactly that article
+    // ("A slides link", "A agenda link" and "A livestream link" stay
+    // uncovered and HOLD). "the" takes either number.
+    const headInfo = head && Object.hasOwn(LINK_HEAD_TABLE, head.low) ? LINK_HEAD_TABLE[head.low] : undefined;
+    const next = pre[firstNoun];
+    const artOk = art !== "a" && art !== "an" ? true
+      : pre.slice(firstNoun, i).every((t) => !isMat(t) || LINK_HEAD_TABLE[t.low].num === "sg")
+        && !!next && Object.hasOwn(LINK_HEAD_TABLE, next.low) && LINK_HEAD_TABLE[next.low].art === art;
+    if (headInfo && artOk && cop && cop.low === (headInfo.num === "pl" ? "are" : "is")) {
       lead.push([cop.start, cop.end]);
       i++;
       if (i < pre.length && (pre[i].low === "on" || pre[i].low === "in")) { lead.push([pre[i].start, pre[i].end]); i++; }
@@ -2571,6 +2651,9 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
 
   // Positional coverage: own role spans, typed determiners and link material.
   const toks = tokensOf(text);
+  // REDTEAM34 fix B: before any determiner is typed or stripped
+  const pd = properDeterminer(text, sc.list, toks, policy);
+  if (pd) return { ...base, subjectKey, kind: "hold", reason: pd };
   const covered: Array<[number, number]> = sc.list.map((n) => [n.span.start, n.span.end]);
   const quant: string[] = [];
   const spanOf = (role: string) => sc.list.find((n) => n.role === role)?.span;
