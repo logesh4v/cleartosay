@@ -204,6 +204,7 @@ const SITES_26 = [
   "if (m && ss) covered.push([ss.end + m[1].length, ss.end + m[1].length + m[2].length]);",
   "covered.push(...vg.cover);",
   "covered.push(...vg.chainCover);",
+  "covered.push(...frameConnectors(text, sc.list, covered, c.frame, relationId, roles.status));",
 ];
 test("inv26 source scan: no new consume site; mask, marker, copula and token rules are anchored", () => {
   const tc = body(PIPE, "typeClause");

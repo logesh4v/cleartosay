@@ -992,6 +992,8 @@ const VG_COVER: ReadonlySet<string> = new Set(["has", "have", "did"]);
 // residue (EVENT_VOCAB); it is never covered.
 const VG_WORDS: ReadonlySet<string> = new Set([...CHAIN_WORDS, "been", "being", "already"]);
 const VG_SKIP: ReadonlySet<string> = new Set(["not", "never", "probably", ...CHAIN_ADVERBS]);
+// REDTEAM32 fix E: the closed time/manner adverbs of the verb-group zone
+const ZONE_ADVERBS: ReadonlySet<string> = new Set(["currently", "presently", "actively"]);
 // REDTEAM31 fix B: every auxiliary-shaped word. Outside the verb-group zone
 // (subject to predicate) and outside every role span and classified
 // prefix/condition range, any of these HOLDs (auxOutsideGroup).
@@ -1051,10 +1053,6 @@ function parseChain(t: readonly string[]): ChainParse {
   } else ok = false;
   return { ok, k, perfect, progressive, arrangement, be, end, tense };
 }
-// REDTEAM31 fix A: the closed complements a base relation form may be after
-// a be-form: the adjective reading of "open" ("Registration is open from 1
-// March"). Any other base relation after be HOLDs ("Asha will be replace").
-const BE_BASE_COMPLEMENTS: ReadonlySet<string> = new Set(["open"]);
 // The predicate's morphology, from the closed relation table only. A
 // multi-word or prepositional relation form ("held in", "priced at", "at")
 // is a phrase the relation table types whole: "other".
@@ -1088,6 +1086,22 @@ function verbGroup(text: string, sc: SpanCheck, skip: readonly { start: number; 
     }
   }
   if (frame === "F7" && !pred) return fail("passive grammar");
+  // REDTEAM32 fix E: a closed time/manner adverb sits only in the verb-group
+  // zone (subject end to predicate start), once, outside role spans and
+  // prefix/condition ranges; it stays compared residue (EVENT_VOCAB)
+  {
+    const advs = tokensOf(text).filter((t) => ZONE_ADVERBS.has(t.low)
+      && !sc.list.some((n) => t.start < n.span.end && n.span.start < t.end)
+      && !skip.some((x) => t.start >= x.start && t.end <= x.end));
+    if (advs.length > 1) return fail("adverb position");
+    if (advs.length === 1 && !(subject && pred && advs[0].start >= subject.end && advs[0].end <= pred.span.start)) return fail("adverb position");
+  }
+  // REDTEAM32 fix D: progressive "going to" is ROUTES_TO only directly
+  // before a recipient span (a closed determiner may sit between)
+  if (isVerb && /^going to$/i.test(text.slice(pred!.span.start, pred!.span.end).trim())) {
+    const rec = sc.list.find((n) => n.role === "recipient" && n.span.start >= pred!.span.end)?.span;
+    if (!rec || !TO_RECIPIENT_GAP.test(text.slice(pred!.span.end, rec.start))) return fail("verb group not supported");
+  }
   // REDTEAM31 fix B: no auxiliary-shaped word outside the zone
   if (subject && auxOutsideGroup(text, sc, skip, subject, pred?.span)) return fail("auxiliary outside verb group");
   const t = core.map((c) => c.w);
@@ -1113,9 +1127,12 @@ function verbGroup(text: string, sc: SpanCheck, skip: readonly { start: number; 
   } else if (shape === "finite" || shape === "participle") {
     // "is replaces", "is replaced Meena" outside F7
     return fail("verb group not supported");
-  } else if (shape === "base" && !BE_BASE_COMPLEMENTS.has(text.slice(pred!.span.start, pred!.span.end).trim().toLowerCase())) {
-    // REDTEAM31 fix A: after a be-form only a participle (F7), a progressive
-    // form or an approved complement; "Asha will be replace Meena" HOLDs
+  } else if (shape === "base") {
+    // REDTEAM31 fix A / REDTEAM32 fix A: after a be-form a relation verb is
+    // only a participle (F7) or a closed progressive form. No base relation
+    // form passes because its spelling is also an adjective: "open" after be
+    // is the typed status role only ("Registration will be open"), never a
+    // relation ("Asha will be open Meena", "Hall A will be open 80 seats")
     return fail("verb group not supported");
   }
   const key = [perfect ? "PERFECT" : "", progressive ? "PROGRESSIVE" : "", arrangement, fa.word ? `w:${fa.word}` : ""].filter(Boolean).join("|");
@@ -1125,6 +1142,13 @@ function verbGroup(text: string, sc: SpanCheck, skip: readonly { start: number; 
   // this is the only place they are covered (typeClause runs its tense word
   // search only for subjectless clauses). "already" stays compared residue.
   const chainCover = core.filter((c, i) => i < k && !VG_COVER.has(c.w) && c.w !== "already").map((c) => [c.start, c.end] as [number, number]);
+  // REDTEAM32 fix D: the tense words are read outside the relation-verb span,
+  // so the ROUTES_TO progressive "are going to" is PRESENT, never FUTURE
+  if (isVerb && shape === "ing") {
+    const off = text.length - coreForNeg.length;
+    const s = Math.max(0, pred!.span.start - off), e = Math.max(0, pred!.span.end - off);
+    coreForNeg = coreForNeg.slice(0, s) + " ".repeat(e - s) + coreForNeg.slice(e);
+  }
   return { ok: true, key, tense: tense ?? findTense(coreForNeg, relVerb), voice: frame === "F7" ? "PASSIVE" : "ACTIVE", cover, chainCover };
 }
 
@@ -1185,10 +1209,6 @@ const FINITE_AUX_NUMBER: Readonly<Record<string, Agreement>> = {
   did: "any", had: "any", am: "none",
 };
 const DO_SUPPORT: ReadonlySet<string> = new Set(["do", "does", "did"]);
-// REDTEAM31 fix C: words that make no finite verb between a subject and its
-// status ("Entry still free" is "Entry free"): negation, the closed chain
-// adverbs and the EVENT_VOCAB time/place adverbs.
-const NOMINAL_GAP_WORDS: ReadonlySet<string> = new Set([...VG_SKIP, "already", "now", "previously", "online"]);
 // first words of every relation form ("takes place in" -> "takes")
 const RELATION_WORDS: ReadonlySet<string> = new Set(RELATIONS.flatMap((r) => [...r.synonyms, ...(r.converseSynonyms ?? [])]).map((f) => f.split(" ")[0]));
 const NOT_FINITE: ReadonlySet<string> = new Set(["at", "in", "on", "capacity", "link"]);
@@ -1259,18 +1279,27 @@ function finiteAgreement(text: string, sc: SpanCheck, skip: readonly { start: nu
     // free", "Registration open"); nominal frames with no predicate after the
     // subject ("Free entry", "Hall B (80 seats)") keep their own grammar
     // and a closed progressive form is never finite ("Asha replacing Meena").
-    // A gap holding any other word ("Entry becomes free", "The Coding Club
-    // meets in Lab 1") is left to the residue and leftover grammar.
-    // shortcut: NOMINAL_GAP_WORDS is a closed adverb list; a new EVENT_VOCAB
-    // adverb must be added to it or "SUBJECT ADVERB STATUS" escapes this rule.
+    // REDTEAM32 fix B: no gap word makes a missing finite verb a success.
+    // The status or progressive needs an agreeing finite copula in the gap
+    // (here it can only sit inside a condition range the region skipped:
+    // "The update installs when registration is open"); any other gap
+    // ("Entry the free", "Registration of open", "Entry becomes free") HOLDs.
     const pred = sc.list.filter((n) => (n.role === "status" || n.role === "relationVerb") && n.span.start >= subject.end)
       .sort((a, b) => a.span.start - b.span.start)[0];
     if (pred && (pred.role === "status" || predicateShape(text.slice(pred.span.start, pred.span.end)) === "ing")) {
-      // every word of the gap counts, a condition's own words too ("when
-      // registration is open": "is" is the finite verb)
+      // every word of the gap counts, a condition's own words too
       const gap = tokensOf(text.slice(0, pred.span.start)).filter((t) => t.start >= subject.end
         && !sc.list.some((n) => t.start < n.span.end && n.span.start < t.end));
-      if (gap.every((t) => NOMINAL_GAP_WORDS.has(t.low))) return { ok: false };
+      const num = declaredNumber(text.slice(subject.start, subject.end), policy) ?? subjectNumber(text, subject);
+      // the gap holds exactly ONE finite word: an agreeing copula, or the
+      // closed status transition "becomes"/"become", which stays compared
+      // residue (EVENT_VOCAB: "Entry becomes free" never backs "Entry is
+      // free"). Every other gap word is left to its own owner (verbGroup,
+      // frameConnectors, residue); an unowned one is a leftover and HOLDs.
+      const finiteWords = gap.filter((t) => COPULA_FINITE.has(t.low) || ["remains", "remain", "becomes", "become"].includes(t.low));
+      const w = finiteWords.length === 1 ? finiteWords[0].low : "";
+      const transition = (w === "becomes" && num !== "pl") || (w === "become" && num !== "sg");
+      if (!transition && !((COPULA_FINITE.has(w) || w === "remains" || w === "remain") && agrees(w, num))) return { ok: false };
     }
     return { ok: true };
   }
@@ -1961,6 +1990,76 @@ function extractCondition(text: string): { phrase: string; start: number } | nul
   return null;
 }
 
+// REDTEAM32 fix C: THE closed table of frame connectors. From the first role
+// span on, a function word is owned only when it is one of these exact words
+// directly before the named role span (only tokens other owners already
+// covered, such as the role's determiner, may sit between), in the named
+// relations or frames. Every other function word between or after the roles
+// is a leftover and HOLDs ("Asha replaces with Meena", "Kiro supports Bedrock
+// at", "Asha gives guides by Priya"). Drafts and sources share this path.
+interface FrameConnector { words: readonly string[]; before: string; rel?: readonly string[]; frame?: readonly string[]; langStatus?: boolean; }
+const FRAME_CONNECTORS: readonly FrameConnector[] = [
+  { words: ["to"], before: "recipient", rel: ["GIVES", "ROUTES_TO"] }, // "gives badges to Priya", "goes to Priya"
+  { words: ["by"], before: "subject", frame: ["F7"] }, // the passive agent
+  { words: ["on", "at"], before: "date" }, // "starts at 9:30", "hosts 80 people on 13 March 2027"
+  { words: ["and", "or"], before: "topics", rel: ["TOPIC"] }, // placement checked by listConnectors
+  { words: ["for"], before: "context" }, // "free for moderators"
+  { words: ["in"], before: "status", langStatus: true }, // "The session is in English"
+];
+function frameConnectors(text: string, list: readonly NamedSpan[], covered: ReadonlyArray<[number, number]>, frame: string,
+  relationId: string, status: string | undefined): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  const isCovered = (t: Tok) => covered.some(([s, e]) => t.start >= s && t.end <= e);
+  const toks = tokensOf(text);
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (!FUNCTION_WORDS.has(t.low) || isCovered(t)) continue;
+    if (list.some((n) => t.start < n.span.end && n.span.start < t.end)) continue;
+    // the next role span after t, with only already-covered tokens between
+    const next = list.filter((n) => n.span.start >= t.end).sort((a, b) => a.span.start - b.span.start)[0];
+    if (!next) continue;
+    const between = toks.filter((u) => u.start >= t.end && u.end <= next.span.start);
+    if (!between.every(isCovered)) continue;
+    if (/[^\s\p{L}\p{N}']/u.test(text.slice(t.end, next.span.start).replace(/[\p{L}\p{N}']+/gu, ""))) continue;
+    const ok = FRAME_CONNECTORS.some((fc) => fc.words.includes(t.low) && fc.before === next.role
+      && (!fc.rel || fc.rel.includes(relationId)) && (!fc.frame || fc.frame.includes(frame))
+      && (!fc.langStatus || (statusCanonical(status ?? "") ?? "").startsWith("LANG_")));
+    if (ok) out.push([t.start, t.end]);
+  }
+  // the F5 place fragment's one tail: "for" + a closed generic event noun
+  // phrase as the whole rest of the clause ("Hall B for the meetup"); the
+  // event noun itself stays compared residue (EVENT_VOCAB)
+  if (frame === "F5" && relationId === "LOCATED_AT") {
+    const lastEnd = Math.max(...list.map((n) => n.span.end), 0);
+    const m = /^(\s+)(for)(\s+)(?:(the|this|our)\s+)?([a-z]+)\s*[.!]?\s*$/i.exec(text.slice(lastEnd));
+    if (m && GENERIC_EVENT_NOUNS.includes([m[4], m[5]].filter(Boolean).join(" ").toLowerCase())) {
+      const f = lastEnd + m[1].length;
+      out.push([f, f + 3]);
+      if (m[4]) { const d = f + 3 + m[3].length; out.push([d, d + m[4].length]); }
+    }
+  }
+  return out;
+}
+
+// REDTEAM32 fix C: every uncovered whole-word occurrence of the comparator
+// cue lies directly before a value or date span, or directly after one for
+// the postposed cues ("80 seats or more"). "+" is part of the number.
+const POSTPOSED_CUES: ReadonlySet<string> = new Set(["or more", "or fewer", "minimum", "maximum"]);
+function comparatorPlaced(text: string, phrase: string, list: readonly NamedSpan[]): boolean {
+  if (phrase === "+") return true;
+  const low = text.toLowerCase(), ph = phrase.toLowerCase();
+  const targets = list.filter((n) => n.role === "value" || n.role === "date").map((n) => n.span);
+  for (let i = low.indexOf(ph); i >= 0; i = low.indexOf(ph, i + 1)) {
+    const j = i + ph.length;
+    if (isWordCh(low[i - 1]) || isWordCh(low[j])) continue;
+    if (list.some((n) => i < n.span.end && n.span.start < j)) continue;
+    const before = targets.some((sp) => sp.start >= j && /^\s+$/.test(text.slice(j, sp.start)));
+    const after = POSTPOSED_CUES.has(ph) && targets.some((sp) => sp.end <= i && /^\s+$/.test(text.slice(sp.end, i)));
+    if (!before && !after) return false;
+  }
+  return true;
+}
+
 // leftover-word and unknown-word check over a fact clause.
 // REDTEAM4 invariant 2: full factual-token coverage of ONE clause, by position.
 // A token is covered only when it lies inside one of this clause's own role
@@ -1974,6 +2073,7 @@ function leftoverCheck(
   roleSpans: Array<[number, number]>,
   consumedCuePhrases: string[],
   policy: Policy,
+  preRoleEnd = Math.min(...roleSpans.map(([s]) => s), text.length),
 ): { ok: boolean; reason?: string; unknown?: boolean; residue?: string[] } {
   const toks = tokensOf(text);
   const ranges: Array<[number, number]> = [...covered];
@@ -2045,6 +2145,13 @@ function leftoverCheck(
     // a quantifier is typed meaning: uncovered, it is a leftover, never skipped
     if (QUANT_WORDS.has(t)) { leftovers.push(t); continue; }
     if (EVENT_VOCAB.has(t)) { runHasVocab = true; continue; }
+    // REDTEAM32 fix C: a function word is discarded only BEFORE the first
+    // role span (sentence-initial grammar: connectors, framing, the implied
+    // subject fragments, each with its own gate). From the first role span
+    // on, the relation frame owns every token: a connector there is covered
+    // only by frameConnectors (an exact licensed position) and any other
+    // function word is a leftover, never skipped.
+    if (FUNCTION_WORDS.has(t) && tk.end > preRoleEnd) leftovers.push(t);
     if (FUNCTION_WORDS.has(t)) continue;
     // REDTEAM8 invariant 4: framing/CTA vocabulary is NOT discarded inside a
     // fact clause. "Join us, entry is free" carries imperative force in the
@@ -2310,6 +2417,10 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   if (numHigh !== null && cmp) return { ...base, subjectKey, kind: "hold", reason: "unparsed value" };
   if (numHigh !== null) comparator = "RANGE";
   if (cmp) { comparator = cmp.cmp; consumedCues.push(cmp.phrase); }
+  // REDTEAM32 fix C: a comparator cue is a frame connector of its value or
+  // date span, so it must sit directly before that span (or directly after
+  // it, for the postposed cues); "starts on 13 March 2027 by" HOLDs
+  if (cmp && !comparatorPlaced(text, cmp.phrase, sc.list)) return { ...base, subjectKey, kind: "hold", reason: "comparator position" };
 
   // negation
   const negation = neg === 1;
@@ -2398,6 +2509,8 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   covered.push(...vg.cover);
   // REDTEAM31 fix B: the other chain tokens verbGroup validated, by position
   covered.push(...vg.chainCover);
+  // REDTEAM32 fix C: the frame's own connectors, by exact position
+  covered.push(...frameConnectors(text, sc.list, covered, c.frame, relationId, roles.status));
   const lo = leftoverCheck(text, roles, covered, sc.list.map((n) => [n.span.start, n.span.end] as [number, number]), consumedCues, policy);
   if (!lo.ok) return { ...base, subjectKey, kind: "hold", reason: lo.reason };
 

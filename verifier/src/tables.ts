@@ -60,6 +60,14 @@ export const PROGRESSIVE_FORMS: Record<string, string> = {
   closing: "close", costing: "cost", covering: "cover", including: "include",
   receiving: "receive", requiring: "require", needing: "need", providing: "provide",
   offering: "offer", supporting: "support",
+  // REDTEAM32 fix D: the other supported relations, written out, multi-word
+  // forms whole. "going to" is ROUTES_TO only as the relation-verb span
+  // directly before a recipient (pipeline.ts verbGroup); an auxiliary "going
+  // to" before another predicate stays the FUTURE chain.
+  contacting: "contact", calling: "call", emailing: "email",
+  "going to": "go to", "taking over from": "takes over from",
+  "taking place in": "takes place in", "taking place at": "takes place at", "taking place on": "takes place on",
+  "running for": "runs for", lasting: "lasts",
 };
 
 // Unit words -> unit id. NONE equals only NONE.
@@ -440,6 +448,9 @@ export const EVENT_VOCAB = new Set([
   // REDTEAM31 fix D: "already" in its one perfect-chain position (pipeline.ts
   // parseChain); anywhere else outside a range it HOLDs (auxOutsideGroup)
   "already",
+  // REDTEAM32 fix E: closed time/manner adverbs, only in the verb-group zone
+  // (pipeline.ts verbGroup); compared residue, never proof of the bare fact
+  "currently", "presently", "actively",
   "ticket", "tickets", "livestream",
   // REDTEAM4: material-link nouns (slides, recording, agenda, form ...) are NO
   // LONGER skipped here. They are part of link identity (pipeline.ts
