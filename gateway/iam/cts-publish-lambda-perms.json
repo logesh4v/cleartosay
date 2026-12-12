@@ -5,13 +5,22 @@
       "Sid": "Logs",
       "Effect": "Allow",
       "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
-      "Resource": "arn:aws:logs:ap-southeast-2:<ACCOUNT_ID>:log-group:/aws/lambda/cts-publish:*"
+      "Resource": "arn:aws:logs:ap-southeast-2:633898796092:log-group:/aws/lambda/cts-publish:*"
     },
     {
       "Sid": "ReadAndMarkReceipt",
       "Effect": "Allow",
       "Action": ["dynamodb:GetItem", "dynamodb:UpdateItem"],
-      "Resource": "arn:aws:dynamodb:ap-southeast-2:<ACCOUNT_ID>:table/cts-receipts"
+      "Resource": "arn:aws:dynamodb:ap-southeast-2:633898796092:table/cts-receipts"
+    },
+    {
+      "Sid": "DeliverToReceiverFunctionUrl",
+      "Effect": "Allow",
+      "Action": ["lambda:InvokeFunctionUrl", "lambda:InvokeFunction"],
+      "Resource": "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-receiver",
+      "Condition": {
+        "StringEquals": { "lambda:FunctionUrlAuthType": "AWS_IAM" }
+      }
     }
   ]
 }

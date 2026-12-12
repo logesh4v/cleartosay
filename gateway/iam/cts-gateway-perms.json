@@ -6,17 +6,8 @@
       "Effect": "Allow",
       "Action": "lambda:InvokeFunction",
       "Resource": [
-        "arn:aws:lambda:ap-southeast-2:<ACCOUNT_ID>:function:cts-verify",
-        "arn:aws:lambda:ap-southeast-2:<ACCOUNT_ID>:function:cts-publish"
-      ]
-    },
-    {
-      "Sid": "TemporalPolicyWorkloadAccessToken",
-      "Effect": "Allow",
-      "Action": "bedrock-agentcore:GetWorkloadAccessToken",
-      "Resource": [
-        "arn:aws:bedrock-agentcore:ap-southeast-2:<ACCOUNT_ID>:workload-identity-directory/default",
-        "arn:aws:bedrock-agentcore:ap-southeast-2:<ACCOUNT_ID>:workload-identity-directory/default/workload-identity/*"
+        "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-verify",
+        "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-publish"
       ]
     }
   ]

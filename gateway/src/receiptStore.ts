@@ -9,21 +9,32 @@ import type { Receipt } from "../../verifier/src/receipt.ts";
 export type MarkReason =
   | "no_receipt" // id not in the store
   | "sha_mismatch" // text being published does not hash to the stored sha
+  | "wrong_team" // receipt belongs to a different team than the caller's tenant
   | "expired" // past expiresAt
   | "already_used"; // single-use already consumed (or lost a concurrent race)
+
+export interface MarkExpectation {
+  sha: string; // SHA-256 of the exact text being published
+  team: string; // the caller's server-derived tenant; must equal the receipt's team
+  nowSec: number;
+}
 
 export interface MarkResult {
   ok: boolean;
   reason?: MarkReason;
+  channel?: string; // on ok: the receipt's OWN stored destination channel (M1)
 }
 
 export interface ReceiptStore {
   put(r: Receipt): Promise<void>;
   get(receiptId: string): Promise<Receipt | null>;
   // Atomically mark the receipt used. Succeeds only if the receipt exists, is
-  // unused, is unexpired, and its stored textSha256 equals expectedSha. Under
-  // two concurrent callers exactly one succeeds; the other gets already_used.
-  markUsed(receiptId: string, expectedSha: string, nowSec: number): Promise<MarkResult>;
+  // unused, is unexpired, its stored textSha256 equals expected.sha, and its
+  // stored team equals expected.team. Under two concurrent callers exactly one
+  // succeeds; the other gets already_used. On success returns the receipt's own
+  // stored channel, so the caller delivers to the bound destination, never to a
+  // model-supplied URL (M1).
+  markUsed(receiptId: string, expected: MarkExpectation): Promise<MarkResult>;
 }
 
 // Single-process, single-threaded. The check-and-set inside markUsed runs with
@@ -42,13 +53,14 @@ export class InMemoryReceiptStore implements ReceiptStore {
     return r ? { ...r } : null;
   }
 
-  async markUsed(receiptId: string, expectedSha: string, nowSec: number): Promise<MarkResult> {
+  async markUsed(receiptId: string, expected: MarkExpectation): Promise<MarkResult> {
     const r = this.items.get(receiptId); // live reference; mutated in place below
     if (!r) return { ok: false, reason: "no_receipt" };
-    if (r.textSha256 !== expectedSha) return { ok: false, reason: "sha_mismatch" };
-    if (r.expiresAt <= nowSec) return { ok: false, reason: "expired" };
+    if (r.textSha256 !== expected.sha) return { ok: false, reason: "sha_mismatch" };
+    if (r.team !== expected.team) return { ok: false, reason: "wrong_team" };
+    if (r.expiresAt <= expected.nowSec) return { ok: false, reason: "expired" };
     if (r.used) return { ok: false, reason: "already_used" };
     r.used = true; // no await above this line => atomic for racing callers
-    return { ok: true };
+    return { ok: true, channel: r.channel };
   }
 }

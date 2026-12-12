@@ -6,14 +6,15 @@ import { clearReceipt, countingDeliver } from "./helpers.ts";
 
 const NOW = 2_000_000;
 const now = () => NOW;
+const TEAM = "team-madurai";
 
 // 1. Un-CLEARed publish is refused: no receipt was ever issued/stored.
 test("publish of a receipt id that was never issued is refused", async () => {
   const store = new InMemoryReceiptStore();
   const d = countingDeliver();
   const res = await publishPost(
-    { receiptId: "never-issued", text: "Hall B has 80 seats.", channel: "https://hooks.example.org/clear" },
-    { store, deliver: d.deliver, now },
+    { receiptId: "never-issued", text: "Hall B has 80 seats." },
+    { store, deliver: d.deliver, expectedTeam: TEAM, now },
   );
   assert.equal(res.published, false);
   assert.equal(res.reason, "no_receipt");
@@ -29,8 +30,8 @@ test("publish of text that differs from the CLEARed text is refused", async () =
   const r = clearReceipt(cleared, { now, ttlSeconds: 3600 })!;
   await store.put(r);
   const res = await publishPost(
-    { receiptId: r.receiptId, text: "Hall B has 800 seats.", channel: r.channel },
-    { store, deliver: d.deliver, now },
+    { receiptId: r.receiptId, text: "Hall B has 800 seats." },
+    { store, deliver: d.deliver, expectedTeam: TEAM, now },
   );
   assert.equal(res.published, false);
   assert.equal(res.reason, "sha_mismatch");
@@ -45,11 +46,11 @@ test("a receipt publishes once, then every reuse is refused", async () => {
   const r = clearReceipt(text, { now, ttlSeconds: 3600 })!;
   await store.put(r);
 
-  const first = await publishPost({ receiptId: r.receiptId, text, channel: r.channel }, { store, deliver: d.deliver, now });
+  const first = await publishPost({ receiptId: r.receiptId, text }, { store, deliver: d.deliver, expectedTeam: TEAM, now });
   assert.equal(first.published, true);
   assert.equal(first.delivered, true);
 
-  const second = await publishPost({ receiptId: r.receiptId, text, channel: r.channel }, { store, deliver: d.deliver, now });
+  const second = await publishPost({ receiptId: r.receiptId, text }, { store, deliver: d.deliver, expectedTeam: TEAM, now });
   assert.equal(second.published, false);
   assert.equal(second.reason, "already_used");
   assert.equal(d.calls, 1);
@@ -63,7 +64,7 @@ test("publish of an expired receipt is refused", async () => {
   // Issue it well in the past so it is already expired at NOW.
   const r = clearReceipt(text, { now: () => NOW - 10_000, ttlSeconds: 60 })!;
   await store.put(r);
-  const res = await publishPost({ receiptId: r.receiptId, text, channel: r.channel }, { store, deliver: d.deliver, now });
+  const res = await publishPost({ receiptId: r.receiptId, text }, { store, deliver: d.deliver, expectedTeam: TEAM, now });
   assert.equal(res.published, false);
   assert.equal(res.reason, "expired");
   assert.equal(d.calls, 0);
@@ -78,8 +79,8 @@ test("two concurrent publishes of one CLEAR receipt deliver exactly once", async
   await store.put(r);
 
   const [a, b] = await Promise.all([
-    publishPost({ receiptId: r.receiptId, text, channel: r.channel }, { store, deliver: d.deliver, now }),
-    publishPost({ receiptId: r.receiptId, text, channel: r.channel }, { store, deliver: d.deliver, now }),
+    publishPost({ receiptId: r.receiptId, text }, { store, deliver: d.deliver, expectedTeam: TEAM, now }),
+    publishPost({ receiptId: r.receiptId, text }, { store, deliver: d.deliver, expectedTeam: TEAM, now }),
   ]);
 
   const delivered = [a, b].filter((x) => x.published && x.delivered);

@@ -2,16 +2,16 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "InvokeClearToSayGateway",
+      "Sid": "AssumeAgentInvokerRole",
       "Effect": "Allow",
-      "Action": "bedrock-agentcore:InvokeGateway",
-      "Resource": "arn:aws:bedrock-agentcore:ap-southeast-2:<ACCOUNT_ID>:gateway/<GATEWAY_ID>"
+      "Action": "sts:AssumeRole",
+      "Resource": "arn:aws:iam::633898796092:role/cts-agent-invoker"
     },
     {
-      "Sid": "PersistIssuedReceipts",
+      "Sid": "RequestVerificationFromCheckLambda",
       "Effect": "Allow",
-      "Action": "dynamodb:PutItem",
-      "Resource": "arn:aws:dynamodb:ap-southeast-2:<ACCOUNT_ID>:table/cts-receipts"
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-check"
     }
   ]
 }

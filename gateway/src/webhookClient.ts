@@ -1,12 +1,17 @@
 // Outbound delivery from the publish Lambda to the destination channel.
 // Hardened per DECISION-GENERIC.md section 7.3 item 9: HTTPS only, host
 // allow-list, no redirects followed, private/link-local/metadata addresses
-// refused, short timeout and a body-size cap. assertAllowedUrl and isBlockedIp
-// are pure and unit-tested; the httpsDeliver network path runs only in the
-// deployed Lambda.
+// refused, short timeout and a body-size cap. The POST is SigV4-signed for the
+// AWS_IAM receiver function URL (B4), and the HTTPS connection is pinned to the
+// single validated resolved address so a DNS rebind cannot swap in a private
+// address between the check and the connect (M3).
+//
+// assertAllowedUrl, isBlockedIp and selectAddress are pure and unit-tested. The
+// httpsDeliver network path, and the SigV4 signer it imports dynamically, run
+// only in the deployed Lambda, so the tests load no AWS SDK.
 
 import { request } from "node:https";
-import { lookup } from "node:dns/promises";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { randomUUID } from "node:crypto";
 import type { Delivery } from "./tools.ts";
@@ -60,34 +65,64 @@ export function assertAllowedUrl(rawUrl: string, allowlist: readonly string[]): 
   return u;
 }
 
-export interface DeliverConfig {
-  allowlist: readonly string[];
-  timeoutMs?: number; // default 5000
-  maxResponseBytes?: number; // default 64 KiB
+export interface ResolvedAddr {
+  address: string;
+  family: number;
 }
 
-// The injectable deliver function for the publish Lambda. Resolves DNS and
-// refuses if any resolved address is private/link-local/metadata, refuses
+// Validate EVERY resolved address, then return the one address to connect to.
+// Returning a single pinned address and connecting to exactly it (via a custom
+// https lookup) closes the DNS-rebinding TOCTOU: the host cannot answer the
+// check with a public address and the connect with a private one (M3).
+export function selectAddress(addrs: readonly ResolvedAddr[]): ResolvedAddr {
+  if (addrs.length === 0) throw new DeliveryError("webhook host did not resolve");
+  for (const a of addrs) {
+    if (isBlockedIp(a.address)) throw new DeliveryError("webhook host resolved to a blocked address");
+  }
+  return addrs[0];
+}
+
+export interface DeliverConfig {
+  allowlist: readonly string[];
+  region: string; // receiver Region, for SigV4 (ap-southeast-2)
+  timeoutMs?: number; // default 5000
+  maxResponseBytes?: number; // default 64 KiB
+  // Injectable DNS resolver, for the network path; defaults to node dns.
+  resolve?: (hostname: string) => Promise<ResolvedAddr[]>;
+}
+
+// The injectable deliver function for the publish Lambda. Resolves DNS once,
+// refuses if any resolved address is private/link-local/metadata, pins the
+// connection to the one validated address, SigV4-signs the POST, refuses
 // redirects (any 3xx is an error), and caps the response body.
 export function makeHttpsDeliver(cfg: DeliverConfig) {
   const timeoutMs = cfg.timeoutMs ?? 5000;
   const maxBytes = cfg.maxResponseBytes ?? 64 * 1024;
+  const resolve = cfg.resolve ?? (async (h: string) => (await dnsLookup(h, { all: true })) as ResolvedAddr[]);
   return async function deliver(channel: string, text: string, receiptId: string): Promise<Delivery> {
-    // A single destination URL per channel is resolved by the caller's config
-    // in a real deploy; here the channel value IS the owner-set webhook URL.
+    // channel is the receipt's OWN stored destination URL (tools.ts passes it);
+    // it is never a model-supplied value.
     const u = assertAllowedUrl(channel, cfg.allowlist);
-    const addrs = await lookup(u.hostname, { all: true });
-    for (const a of addrs) {
-      if (isBlockedIp(a.address)) throw new DeliveryError("webhook host resolved to a blocked address");
-    }
+    const pinned = selectAddress(await resolve(u.hostname));
     const payload = JSON.stringify({ receiptId, channel: u.hostname, text });
-    return await new Promise<Delivery>((resolve, reject) => {
+    const { signLambdaUrlPost } = await import("./sigv4.ts");
+    const signed = await signLambdaUrlPost(u, payload, cfg.region);
+    // Pin the connection to the validated address; keep the real hostname for
+    // SNI and certificate verification.
+    const pinnedLookup = (
+      _hostname: string,
+      _opts: unknown,
+      cb: (err: Error | null, address: string, family: number) => void,
+    ) => cb(null, pinned.address, pinned.family === 6 ? 6 : 4);
+    return await new Promise<Delivery>((resolveP, reject) => {
       const req = request(
         u,
         {
           method: "POST",
-          headers: { "content-type": "application/json", "content-length": Buffer.byteLength(payload) },
+          headers: { ...signed, "content-length": Buffer.byteLength(payload) },
           timeout: timeoutMs,
+          servername: u.hostname,
+          lookup: pinnedLookup as never,
         },
         (res) => {
           const status = res.statusCode ?? 0;
@@ -102,7 +137,7 @@ export function makeHttpsDeliver(cfg: DeliverConfig) {
             if (received > maxBytes) res.destroy();
           });
           res.on("end", () => {
-            if (status >= 200 && status < 300) resolve({ deliveryId: randomUUID() });
+            if (status >= 200 && status < 300) resolveP({ deliveryId: randomUUID() });
             else reject(new DeliveryError(`webhook returned status ${status}`));
           });
         },

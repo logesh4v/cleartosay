@@ -2,7 +2,7 @@
   "name": "cleartosay-gateway",
   "version": "0.1.0",
   "private": true,
-  "description": "ClearToSay publish gateway prep: CLEAR-receipt store, verify/publish tools, webhook receiver, AgentCore Gateway definition and Cedar/Dogwood policy. Local tests run under node --test with mocks; no AWS and no network at test time.",
+  "description": "ClearToSay publish gateway: cts-check (the only receipt writer), verify/publish gateway tools, webhook receiver, AgentCore Gateway definition and Cedar/Dogwood policy. Local tests run under node --test with no AWS and no network; the deployed Lambdas are bundled with esbuild.",
   "license": "Apache-2.0",
   "author": "S Logesh",
   "type": "module",
@@ -10,9 +10,17 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test 'test/*.test.ts'"
+    "test": "node --test --test-concurrency=1 'test/*.test.ts'",
+    "build": "node build.mjs"
   },
   "dependencies": {
-    "@aws-sdk/client-dynamodb": "^3.600.0"
+    "@aws-sdk/client-dynamodb": "3.600.0",
+    "@aws-sdk/credential-providers": "3.600.0",
+    "@smithy/signature-v4": "4.1.0",
+    "@smithy/protocol-http": "4.1.0",
+    "@aws-crypto/sha256-js": "5.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.0"
   }
 }

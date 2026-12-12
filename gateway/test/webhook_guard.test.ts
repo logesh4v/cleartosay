@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assertAllowedUrl, isBlockedIp, DeliveryError } from "../src/webhookClient.ts";
+import { assertAllowedUrl, isBlockedIp, selectAddress, DeliveryError } from "../src/webhookClient.ts";
 
 const ALLOW = ["hooks.example.org"];
 
@@ -31,4 +31,26 @@ test("isBlockedIp allows ordinary public addresses", () => {
   for (const ip of ["13.54.1.1", "203.0.113.7", "2606:4700::1"]) {
     assert.equal(isBlockedIp(ip), false, `${ip} should be allowed`);
   }
+});
+
+// M3: the delivery path resolves DNS once and pins the connection to one
+// validated address. selectAddress is that choice: it rejects the whole set if
+// ANY resolved address is private/link-local/metadata (a DNS-rebinding answer
+// that mixes a public and a private address), and otherwise returns exactly one
+// address to connect to, so https.request cannot re-resolve to a private one.
+test("selectAddress rejects a resolution set containing a private address (rebinding)", () => {
+  assert.throws(
+    () => selectAddress([{ address: "13.54.1.1", family: 4 }, { address: "169.254.169.254", family: 4 }]),
+    DeliveryError,
+  );
+});
+
+test("selectAddress rejects an empty resolution", () => {
+  assert.throws(() => selectAddress([]), DeliveryError);
+});
+
+test("selectAddress returns the one pinned address when every resolved address is public", () => {
+  const picked = selectAddress([{ address: "13.54.1.1", family: 4 }, { address: "203.0.113.7", family: 4 }]);
+  assert.equal(picked.address, "13.54.1.1");
+  assert.equal(picked.family, 4);
 });

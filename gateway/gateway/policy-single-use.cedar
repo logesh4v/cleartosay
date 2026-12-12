@@ -16,16 +16,16 @@
 
 @id("cts_get_verification_permit")
 permit (
-    principal == AgentCore::IamEntity::"arn:aws:sts::<ACCOUNT_ID>:assumed-role/cts-agent-invoker",
+    principal == AgentCore::IamEntity::"arn:aws:sts::633898796092:assumed-role/cts-agent-invoker",
     action == AgentCore::Action::"ctsVerify___get_verification",
-    resource == AgentCore::Gateway::"<GATEWAY_ARN>"
+    resource == AgentCore::Gateway::"GATEWAY_ARN"
 );
 
 @id("cts_publish_after_clear_single_use")
 permit (
-    principal == AgentCore::IamEntity::"arn:aws:sts::<ACCOUNT_ID>:assumed-role/cts-agent-invoker",
+    principal == AgentCore::IamEntity::"arn:aws:sts::633898796092:assumed-role/cts-agent-invoker",
     action == AgentCore::Action::"ctsPublish___publish_post",
-    resource == AgentCore::Gateway::"<GATEWAY_ARN>"
+    resource == AgentCore::Gateway::"GATEWAY_ARN"
 )
 when temporal {
     !AgentCore::Action::"ctsPublish___publish_post"::response{

@@ -7,35 +7,50 @@ here is deployed. All of it is in Sydney (`ap-southeast-2`), matching
 
 ## What a publish is
 
-1. The app runs the deterministic verifier (`../verifier`). On **CLEAR** the
-   verifier hook `issueReceipt` mints **one random 256-bit receipt id** (never a
-   hash of the text) and stores it with the exact text's SHA-256, the team, the
-   channel, an expiry and `used=false` (`../verifier/src/receipt.ts`). The app
-   persists it to DynamoDB in Sydney.
+1. The app invokes **`cts-check`** (a dedicated Lambda) with just the draft text
+   and the team id. cts-check loads that team's approved sources, policy, channel
+   and TTL itself, gets the Nova markings itself, runs the deterministic verifier
+   (`../verifier`), and **only on CLEAR** mints one random 256-bit receipt id
+   (never a hash of the text) bound to the exact text's SHA-256, the team, the
+   channel, an expiry and `used=false`, and writes it to DynamoDB. No caller
+   passes a verdict, hash, team or channel in as trusted input, and **only
+   cts-check's role holds `dynamodb:PutItem`** - it is the sole receipt-minting
+   path (`src/checkTool.ts`, `../verifier/src/receipt.ts`).
 2. The agent calls the gateway tool **`get_verification(receiptId)`**, which
-   returns `CLEAR` only for a receipt that exists, is unexpired and is unused.
-3. The agent calls **`publish_post(receiptId, text, channel)`**. The AgentCore
-   Gateway **policy engine denies** this unless a `CLEAR` `get_verification`
-   response for the **same receipt id** was recorded earlier in the same session
+   returns `CLEAR` only for a receipt that exists, belongs to this tenant, is
+   unexpired and is unused.
+3. The agent calls **`publish_post(receiptId, text)`**. The AgentCore Gateway
+   **policy engine denies** this unless a `CLEAR` `get_verification` response for
+   the **same receipt id** was recorded earlier in the same session
    (`gateway/policy.cedar`). The publish Lambda then refuses unless the receipt
-   exists, is unused, unexpired, and `SHA-256(text)` equals the stored hash, and
-   **marks it used atomically** (DynamoDB conditional write) before it POSTs to
-   the webhook. Single use: a receipt publishes at most once.
-4. The **webhook receiver** (`src/receiver.ts`, a Lambda function URL) logs each
-   delivery with its receipt id, so a demo shows "nothing arrived" (no log line)
-   versus "arrived once" (exactly one line).
+   exists, belongs to this tenant, is unused, unexpired, and `SHA-256(text)`
+   equals the stored hash, and **marks it used atomically** (DynamoDB conditional
+   write) before it delivers. Delivery goes to the receipt's OWN stored channel,
+   not a caller value. Single use: a receipt publishes at most once.
+4. The **webhook receiver** (`src/receiver.ts`, an AWS_IAM Lambda function URL)
+   logs each delivery with its receipt id, so a demo shows "nothing arrived" (no
+   log line) versus "arrived once" (exactly one line). The publish Lambda
+   SigV4-signs its POST; a malformed or unsigned request is refused.
 
 ## Files
 
 | Path | What |
 |---|---|
 | `../verifier/src/receipt.ts` | the receipt-issue hook (the one verifier edit) |
+| `src/checkTool.ts` | `checkDraft` - the ONLY receipt writer (cts-check) |
+| `src/sourceStore.ts` | `SourceStore` contract + in-memory fake (tests) |
+| `src/postgresSourceStore.ts` | the real Amplify Postgres source store (not built yet) |
+| `src/novaExtractor.ts` | the live Nova markings boundary (not built yet) |
 | `src/receiptStore.ts` | `ReceiptStore` contract + in-memory store (tests) |
 | `src/dynamoStore.ts` | DynamoDB store for the Lambdas (AWS SDK isolated here) |
+| `src/dynamoCommands.ts` | pure DynamoDB command builders (unit-tested conditions) |
 | `src/tools.ts` | `getVerification` and `publishPost` pure logic |
-| `src/webhookClient.ts` | SSRF-guarded HTTPS delivery (`assertAllowedUrl`, `isBlockedIp`) |
-| `src/receiver.ts` | webhook receiver (logs each delivery) |
-| `src/handlers.ts` | Lambda entrypoints for cts-verify and cts-publish |
+| `src/events.ts` | pure handler event parsers |
+| `src/webhookClient.ts` | SSRF-guarded, IP-pinned HTTPS delivery |
+| `src/sigv4.ts` | SigV4 signer for the AWS_IAM receiver (deploy path only) |
+| `src/receiver.ts` | webhook receiver (logs each delivery; refuses malformed) |
+| `src/handlers.ts` | Lambda entrypoints for cts-check, cts-verify, cts-publish |
+| `build.mjs` | esbuild bundler for the Lambda zips |
 | `gateway/tool-schema-*.json` | AgentCore Lambda-target tool schemas |
 | `gateway/policy.cedar` | the temporal publish-after-CLEAR policy |
 | `gateway/policy-single-use.cedar` | optional policy-level single-use variant |
@@ -53,9 +68,22 @@ for the single-use mark, avoiding a cross-Region write on the publish hot path.
 ## Tests
 
 ```
-node --test 'test/*.test.ts'
+node --test --test-concurrency=1 'test/*.test.ts'
 ```
 
-No AWS and no network: the tests inject the in-memory store and a mock
-deliverer. The DynamoDB and HTTPS paths are isolated in `dynamoStore.ts` and the
-network half of `webhookClient.ts`, which the tests do not import.
+No AWS and no network: the tests inject the in-memory stores, a fake SourceStore
+and a mock deliverer, and drive cts-check through the real verifier. The DynamoDB
+and HTTPS/SigV4 paths are isolated in `dynamoStore.ts`, `sigv4.ts` and the
+network half of `webhookClient.ts`, which the tests do not import; the request
+shapes those modules send are checked through the pure builders in
+`dynamoCommands.ts` and the pure `selectAddress` guard.
+
+## Building the Lambda zips
+
+```
+npm ci
+npm run build
+```
+
+See `DEPLOY-PLAN.md` D0 for the zip commands. `node_modules/` and `dist/` are
+git-ignored; `package-lock.json` is committed and pins every dependency.

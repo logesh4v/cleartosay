@@ -2,6 +2,14 @@
 // an injected delivery function. The Lambda handlers (handlers.ts) are thin
 // wrappers around these. Keeping the logic here lets the local tests exercise
 // every refusal path with no AWS SDK and no network.
+//
+// These two tools are the only agent-reachable gateway surface. NEITHER can
+// create a receipt: there is no store.put path here. A receipt exists only
+// because cts-check (checkTool.ts) ran the real verifier and got CLEAR, and
+// only cts-check's role holds dynamodb:PutItem (B1). The caller supplies no
+// verdict, hash, team or destination that is trusted: the team is derived
+// server-side from the tenant, and delivery goes to the receipt's OWN stored
+// channel (M1).
 
 import { createHash } from "node:crypto";
 import type { ReceiptStore, MarkReason } from "./receiptStore.ts";
@@ -20,17 +28,24 @@ export interface GetVerificationOutput {
 
 // get_verification: the gateway records this call's response. A CLEAR response
 // for a receiptId is the prerequisite the publish policy requires. It returns
-// CLEAR only for a receipt that exists, is unexpired and is unused.
+// CLEAR only for a receipt that exists, belongs to the caller's tenant, is
+// unexpired and is unused. expectedTeam is the server-derived tenant; a receipt
+// id leaked from another team never returns CLEAR to this tenant's session (M1).
 export async function getVerification(
   input: GetVerificationInput,
   store: ReceiptStore,
   nowSec: number,
+  expectedTeam: string,
 ): Promise<GetVerificationOutput> {
   if (!input || typeof input.receiptId !== "string" || input.receiptId.length === 0) {
     return { receiptId: String(input?.receiptId ?? ""), verdict: "HOLD", reason: "bad_request" };
   }
+  if (typeof expectedTeam !== "string" || expectedTeam.length === 0) {
+    return { receiptId: input.receiptId, verdict: "HOLD", reason: "no_tenant" };
+  }
   const r = await store.get(input.receiptId);
   if (!r) return { receiptId: input.receiptId, verdict: "HOLD", reason: "no_receipt" };
+  if (r.team !== expectedTeam) return { receiptId: input.receiptId, verdict: "HOLD", reason: "wrong_team" };
   if (r.expiresAt <= nowSec) return { receiptId: input.receiptId, verdict: "HOLD", reason: "expired" };
   if (r.used) return { receiptId: input.receiptId, verdict: "HOLD", reason: "already_used" };
   return { receiptId: input.receiptId, verdict: "CLEAR" };
@@ -39,7 +54,6 @@ export async function getVerification(
 export interface PublishInput {
   receiptId: string;
   text: string; // the exact post text to publish; re-hashed and bound to the receipt
-  channel: string;
 }
 
 export interface Delivery {
@@ -51,10 +65,12 @@ export interface PublishDeps {
   // Delivers to the destination channel (the webhook receiver). Injected so
   // tests assert call count; the real SSRF-guarded client is in webhookClient.ts.
   deliver: (channel: string, text: string, receiptId: string) => Promise<Delivery>;
+  // The caller's server-derived tenant. The receipt must belong to this team.
+  expectedTeam: string;
   now?: () => number; // epoch seconds
 }
 
-export type PublishRefusal = MarkReason | "delivery_failed" | "bad_request";
+export type PublishRefusal = MarkReason | "delivery_failed" | "bad_request" | "no_tenant";
 
 export interface PublishResult {
   receiptId: string;
@@ -64,30 +80,32 @@ export interface PublishResult {
   deliveryId?: string;
 }
 
-// publish_post: refuses unless the receipt exists, is unused, is unexpired, and
-// the SHA-256 of the text being published equals the stored one. The atomic
-// markUsed is the single gate: only its winner delivers, so two concurrent
-// attempts on one receipt deliver exactly once. The mark happens BEFORE the
-// POST and is never auto-retried, so a POST that times out after arriving is
-// not sent twice; that case is "CLEAR, not delivered".
+// publish_post: refuses unless the receipt exists, belongs to the caller's
+// tenant, is unused, is unexpired, and the SHA-256 of the text being published
+// equals the stored one. The atomic markUsed is the single gate: only its
+// winner delivers, so two concurrent attempts on one receipt deliver exactly
+// once. The mark happens BEFORE the POST and is never auto-retried, so a POST
+// that times out after arriving is not sent twice; that case is "CLEAR, not
+// delivered". Delivery goes to the receipt's OWN stored channel returned by
+// markUsed, never to a caller-supplied URL (M1).
 export async function publishPost(input: PublishInput, deps: PublishDeps): Promise<PublishResult> {
   const nowSec = Math.floor(deps.now ? deps.now() : Date.now() / 1000);
-  if (
-    !input ||
-    typeof input.receiptId !== "string" ||
-    typeof input.text !== "string" ||
-    typeof input.channel !== "string"
-  ) {
+  if (!input || typeof input.receiptId !== "string" || typeof input.text !== "string") {
     return { receiptId: String(input?.receiptId ?? ""), published: false, delivered: false, reason: "bad_request" };
   }
+  if (typeof deps.expectedTeam !== "string" || deps.expectedTeam.length === 0) {
+    return { receiptId: input.receiptId, published: false, delivered: false, reason: "no_tenant" };
+  }
   const sha = createHash("sha256").update(input.text, "utf8").digest("hex");
-  const marked = await deps.store.markUsed(input.receiptId, sha, nowSec);
+  const marked = await deps.store.markUsed(input.receiptId, { sha, team: deps.expectedTeam, nowSec });
   if (!marked.ok) {
     return { receiptId: input.receiptId, published: false, delivered: false, reason: marked.reason };
   }
-  // Exactly one caller reaches here for a given receipt.
+  // Exactly one caller reaches here for a given receipt. Deliver to the bound
+  // channel the store returned, not to any caller value.
+  const channel = marked.channel ?? "";
   try {
-    const d = await deps.deliver(input.channel, input.text, input.receiptId);
+    const d = await deps.deliver(channel, input.text, input.receiptId);
     return { receiptId: input.receiptId, published: true, delivered: true, deliveryId: d.deliveryId };
   } catch {
     // Receipt is consumed (mark before POST, no auto-retry): CLEAR, not delivered.
