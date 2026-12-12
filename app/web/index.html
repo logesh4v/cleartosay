@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ClearToSay</title>
+    <style>
+      :root { color-scheme: light; }
+      body { font: 15px/1.5 system-ui, sans-serif; margin: 0; color: #1a1a1a; background: #f7f7f6; }
+      header { background: #1f2d2b; color: #fff; padding: 12px 20px; }
+      header h1 { font-size: 18px; margin: 0; }
+      header p { margin: 2px 0 0; font-size: 12px; color: #b9c6c3; }
+      main { max-width: 900px; margin: 0 auto; padding: 20px; }
+      .bar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+      .panel { background: #fff; border: 1px solid #d9d9d6; border-radius: 3px; padding: 16px; margin-bottom: 16px; }
+      .panel h2 { font-size: 15px; margin: 0 0 10px; }
+      label { font-size: 13px; display: block; margin: 8px 0 2px; color: #444; }
+      textarea, input[type=text] { width: 100%; box-sizing: border-box; font: inherit; padding: 6px; border: 1px solid #c7c7c3; border-radius: 3px; }
+      textarea { min-height: 70px; }
+      button { font: inherit; padding: 6px 12px; border: 1px solid #1f2d2b; background: #1f2d2b; color: #fff; border-radius: 3px; cursor: pointer; }
+      button.secondary { background: #fff; color: #1f2d2b; }
+      button:disabled { opacity: .45; cursor: not-allowed; }
+      table { border-collapse: collapse; width: 100%; font-size: 13px; }
+      th, td { border: 1px solid #e1e1de; padding: 5px 8px; text-align: left; vertical-align: top; }
+      th { background: #f0f0ee; }
+      .verdict { font-weight: 700; padding: 2px 8px; border-radius: 3px; }
+      .CLEAR { background: #d8ede2; color: #185c3a; }
+      .HOLD { background: #f3ddd9; color: #8a2b1c; }
+      .muted { color: #777; font-size: 12px; }
+      code { background: #f0f0ee; padding: 0 3px; border-radius: 2px; }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>ClearToSay</h1>
+      <p>Clear to say, or hold, and why. Local build &mdash; fixture Nova, no deploy.</p>
+    </header>
+    <main id="app"></main>
+    <script src="./dist/app.js"></script>
+  </body>
+</html>

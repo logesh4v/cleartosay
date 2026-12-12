@@ -1,0 +1,22 @@
+{
+  "name": "cleartosay-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ClearToSay web app (AWS Amplify Gen 2, TypeScript). Local build only: team admin approves sources, author pastes a draft and gets CLEAR/HOLD, Publish is stubbed behind the Gateway seam. The deterministic verdict is the verifier core (../verifier/src); Nova extraction goes through the gateway NovaExtractor (../gateway/src) behind an interface with a local fixture mode. No deploy, no AWS calls, no IAM.",
+  "license": "Apache-2.0",
+  "author": "S Logesh",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test --test-concurrency=1 'test/*.test.ts'",
+    "test:boundary": "node --test test/teamBoundary.test.ts",
+    "test:screen": "node --test test/screen.test.ts",
+    "test:e2e": "node --test test/e2e.test.ts"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.0"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "comment": "Editor/reference config. The build (npm run build) bundles with esbuild, matching the gateway and verifier packages, which run as TypeScript under Node 22 type-stripping and have no tsc build. Deploying the amplify/ backend uses the Amplify Gen 2 toolchain's own tsconfig.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["src", "web", "test"]
+}

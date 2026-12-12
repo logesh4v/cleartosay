@@ -1,0 +1,54 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildScreen, fixHint, slotView } from "../src/screen.ts";
+import type { CheckResult } from "../src/verifyService.ts";
+import { TeamStore } from "../src/teamStore.ts";
+import { createExtractor } from "../src/extractorPort.ts";
+import { runCheck } from "../src/verifyService.ts";
+import { demoTeams, demoFixtureTable, TEAM_A, DRAFT_CLEAR, DRAFT_HOLD } from "../src/fixtures/demo.ts";
+
+async function check(draft: string): Promise<CheckResult> {
+  const store = new TeamStore(demoTeams);
+  const extractor = createExtractor({ mode: "fixture", table: demoFixtureTable });
+  const r = await runCheck({ orgId: TEAM_A, draft }, store, extractor);
+  assert.ok(!("error" in r));
+  return r as CheckResult;
+}
+
+test("CLEAR screen lists each fact and the approved source lines", async () => {
+  const screen = buildScreen(await check(DRAFT_CLEAR));
+  assert.equal(screen.verdict, "CLEAR");
+  if (screen.verdict !== "CLEAR") return;
+  assert.equal(screen.facts.length, 1);
+  assert.equal(screen.facts[0].text, "Hall B has 80 seats");
+  assert.equal(screen.facts[0].slots.subject, "Hall B");
+  assert.ok(screen.sources.some((s) => s.text === "Hall B has 80 seats."));
+});
+
+test("HOLD screen shows the mismatch, the source line and a fix hint", async () => {
+  const screen = buildScreen(await check(DRAFT_HOLD));
+  assert.equal(screen.verdict, "HOLD");
+  if (screen.verdict !== "HOLD") return;
+  assert.ok(screen.headline.length > 0);
+  const d = screen.details[0];
+  assert.equal(d.draftQuote, "Hall B has 120 seats");
+  assert.ok(d.differingSlots?.includes("number"));
+  assert.equal(d.sourceLine, "Hall B has 80 seats."); // the exact source it conflicts with
+  assert.match(d.fixHint, /Correct the number/);
+});
+
+test("fixHint maps the common verifier reasons to one plain next action", () => {
+  assert.match(fixHint("no approved fact", undefined), /Add or approve a source/);
+  assert.match(fixHint("conflict", undefined), /Retire the stale source/);
+  assert.match(fixHint("slot date", ["date"]), /Correct the date/);
+  assert.match(fixHint("superseded", undefined), /newer approved source/);
+});
+
+test("slotView renders only the meaning-bearing slots, comparator and negation", () => {
+  const v = slotView({ subject: "hall b", relation: "CAPACITY", number: "80", unit: "seat", comparator: "GT", negation: true });
+  assert.equal(v.subject, "hall b");
+  assert.equal(v.relation, "CAPACITY");
+  assert.match(v.value ?? "", /NOT/);
+  assert.match(v.value ?? "", /GT/);
+  assert.match(v.value ?? "", /80/);
+});
