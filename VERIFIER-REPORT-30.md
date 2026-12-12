@@ -15,7 +15,13 @@ The only `expects HOLD` tests that fail anywhere are the 5 ruled hedge-equality 
 
 ### The 7 ruled conflicts (conductor ruling, this round)
 
-Each of these old tests asserts the opposite of something this round's brief requires. The conductor ruled all 7 known, which makes the new known set 92.
+Each of these old tests asserts the opposite of something this round's brief requires. The conductor ruled all 7 known and left them unedited, which makes the new known set 92 (85 + 7). The conductor gave these reasons:
+
+1. **T10 (`clear`, `named`) and SAMPLE-30.** The number of an undeclared proper name is unknown, so HOLD is the safe direction. This matches the round-17 ruling on undeclared settings. These posts clear once the admin declares the name's number (probe below).
+2. **fuzz INC, REC, TOPIC.** A malformed source must never back a draft. Safety wins, as in RT29-B31..B36.
+3. **inv28-A `Asha are going to replace Meena.`** This was round 28's own test of the singular shortcut that this round removes. An exact repeat of the source with an unknown number now CLEARs, as RT29-R01..R08 require.
+
+The unknown-number comparison stays on singular/plural marking, as ruled.
 
 | Test | Why it now HOLDs | Ruling |
 |---|---|---|
@@ -23,7 +29,15 @@ Each of these old tests asserts the opposite of something this round's brief req
 | `fuzz_spans` controls INC, REC, TOPIC (`verifier/test/fuzz_spans.test.ts:55-64,80-84`) | Each control's approved source is malformed (`The workshop include snacks.`, `Attendees receives a badge.`, `The talks covers Kiro and Bedrock.`) and must back a grammatical draft. That is the same shape as `RT29-B31..B36`, which must HOLD. | A malformed source must not back a draft. |
 | `invariants28` inv28-A `Asha are going to replace Meena.` (`verifier/test/invariants28.test.ts:64-68`) | It asserts HOLD "even against an identical source", which depended on round 28's capitalised-singular shortcut. The brief removes that shortcut, and `RT29-R01..R08` require the same shape to CLEAR against an identical source. | Superseded by `RT29-R01..R08`. |
 
-Probe `inv29-F` (`verifier/test/invariants29.test.ts`) runs the T10 pair three ways: with no declared number it HOLDs; with `entityNumber: { asha: "sg", meena: "sg" }` it CLEARs; with `asha: "pl"` it HOLDs.
+**Declared-number probe (not committed, no fixture change).** A scratch file outside the repo, `/tmp/r29-t10probe.test.ts`, loads the real T10 case from `CLEAR_NAMED` in `verifier/test/fixtures.ts`. It runs that case three times, changing only the policy object in memory. The output from `node --test /tmp/r29-t10probe.test.ts`:
+
+```text
+PROBE T10 undeclared HOLD
+PROBE T10 asha=sg,meena=sg CLEAR
+PROBE T10 asha=pl,meena=sg HOLD
+```
+
+SAMPLE-30 is the same draft and source pair. The committed test `inv29-F` (`verifier/test/invariants29.test.ts`) asserts the same three outcomes on its own copy of the pair.
 
 ## Commits
 
