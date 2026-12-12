@@ -818,18 +818,68 @@ function statusDeclarative(sc: SpanCheck, roles: CheckedRoles): boolean {
 // workshop be in Hall A") is a command or not English, and HOLDs in drafts
 // and sources alike. Words inside entity and link spans are names, not verbs.
 const BE_LICENSORS: ReadonlySet<string> = new Set(["may", "might", "must", "should", "can", "could", "will", "would", "shall"]);
+// REDTEAM27 fix C: "cannot"/"can't" license "be" too; their negation stays a
+// typed slot (NEGATION_CUES) and "cannot" types CAN modality (MODALITY_CUES).
+const NEG_BE_LICENSORS: ReadonlySet<string> = new Set(["cannot", "can't"]);
+// REDTEAM27 fix C: the closed adverb set allowed ONCE in an auxiliary chain
+// ("will certainly be", "may still be"). Each is EVENT_VOCAB, so the uncovered
+// adverb is position-anchored residue: it must match the source exactly and
+// never proves the bare fact ("Entry will certainly be free" != "Entry will
+// be free").
+const CHAIN_ADVERBS: ReadonlySet<string> = new Set(["certainly", "still", "definitely", "also"]);
+// REDTEAM27 fix B: every word that can sit in an auxiliary chain. A maximal
+// run of these (outside entity and link spans) is parsed as written.
+const CHAIN_WORDS: ReadonlySet<string> = new Set([...BE_LICENSORS, ...NEG_BE_LICENSORS, ...CHAIN_ADVERBS,
+  "not", "never", "is", "are", "am", "was", "were", "going", "to", "do", "does", "did", "has", "have", "had", "be"]);
+const COPULA_FINITE: ReadonlySet<string> = new Set(["is", "are", "am", "was", "were"]);
+// One modal/future construction: a modal, cannot/can't, or "going to".
+function chainConstructions(run: string[]): number {
+  let n = 0;
+  for (let k = 0; k < run.length; k++) {
+    if (BE_LICENSORS.has(run[k]) || NEG_BE_LICENSORS.has(run[k])) n++;
+    else if (run[k] === "going" && run[k + 1] === "to") n++;
+  }
+  return n;
+}
+// The closed chain grammar before base-form "be", read exactly as written:
+//   MODAL [not | ADV]  |  cannot | can't  |  [COPULA] [not] going to [not]
+// An adverb never combines with negation (no "will not certainly" vs
+// "certainly will not" scope question) and never precedes the modal.
+function auxChainOk(chain: string[]): boolean {
+  const [a, b] = chain;
+  if (BE_LICENSORS.has(a)) return chain.length === 1 || (chain.length === 2 && (b === "not" || CHAIN_ADVERBS.has(b)));
+  if (NEG_BE_LICENSORS.has(a)) return chain.length === 1;
+  let k = 0;
+  if (COPULA_FINITE.has(chain[k])) k++;
+  if (chain[k] === "not") k++;
+  if (chain[k] !== "going" || chain[k + 1] !== "to") return false;
+  k += 2;
+  if (chain[k] === "not" && !chain.slice(0, k).includes("not")) k++;
+  return k === chain.length;
+}
+// REDTEAM27 fix B: an auxiliary chain is valid as written, never normalised.
+// Every maximal run of chain words after the subject (an entity or link span
+// breaks a run) holds at most one modal/future construction ("is going to
+// will", "will can" HOLD with or without "be"), and a run containing "be"
+// must be exactly one licensed chain ending in that one "be".
 function licensedBe(text: string, sc: SpanCheck): boolean {
   const subject = sc.list.find((n) => n.role === "subject")?.span;
   if (!subject) return true; // subjectless clauses have their own fragment grammar
   const named = sc.list.filter((n) => ENTITY_ROLES.has(n.role) || n.role === "link").map((n) => n.span);
-  const toks = tokensOf(text).filter((t) => t.start >= subject.end && !named.some((sp) => t.start < sp.end && sp.start < t.end));
-  for (let i = 0; i < toks.length; i++) {
-    if (toks[i].low !== "be") continue;
-    let j = i - 1;
-    while (j >= 0 && toks[j].low === "not") j--;
-    const prev = j >= 0 ? toks[j].low : "";
-    const ok = BE_LICENSORS.has(prev) || (prev === "to" && j > 0 && toks[j - 1].low === "going");
-    if (!ok) return false;
+  const runs: string[][] = [];
+  let run: string[] = [];
+  for (const t of tokensOf(text)) {
+    if (t.start < subject.end) continue;
+    const inName = named.some((sp) => t.start < sp.end && sp.start < t.end);
+    if (!inName && CHAIN_WORDS.has(t.low)) { run.push(t.low); continue; }
+    if (run.length) runs.push(run);
+    run = [];
+  }
+  if (run.length) runs.push(run);
+  for (const r of runs) {
+    if (chainConstructions(r) > 1) return false;
+    if (!r.includes("be")) continue;
+    if (r.indexOf("be") !== r.length - 1 || !auxChainOk(r.slice(0, -1))) return false;
   }
   return true;
 }
@@ -857,6 +907,15 @@ function baseFormVerb(verb: string): boolean {
   const first = v.split(/\s+/)[0] ?? "";
   if (first === "be" || first === "have") return true;
   return [v, first].some((w) => !!w && (RELATION_FORMS.has(w + "s") || RELATION_FORMS.has(w + "es")));
+}
+// REDTEAM27 fix A: a word is predicate-shaped when any closed verb table lists
+// it in any form (relation, condition, report and communication verbs) or it
+// is an auxiliary-chain word (modal, copula, future, negation, adverb).
+function predicateShaped(word: string): boolean {
+  const w = word.toLowerCase();
+  if (!w) return false;
+  return RELATION_FORMS.has(w) || CHAIN_WORDS.has(w) || Object.hasOwn(CONDITION_VERB_FORMS, w)
+    || Object.hasOwn(REPORT_VERB_FORMS, w) || Object.hasOwn(COMMUNICATION_VERB_FORMS, w);
 }
 function vocativeCommand(text: string, sc: SpanCheck): boolean {
   const subject = sc.list.find((n) => n.role === "subject")?.span;
@@ -907,6 +966,11 @@ function untypedDelimiter(text: string, outside: string, frame: string | undefin
 // word when the period ends the span) must not be a base-form predicate, and
 // a period ending the span must be followed by the clause end or a lower-case
 // word (an upper-case word there starts another sentence).
+// REDTEAM27 fix A: a period INSIDE the span may only join two words of one
+// name. The word after it must not be predicate-shaped in any form: a
+// relation form, finite or base ("Dr. Holds", "Ltd. Provides", "Dr.
+// Supports Kiro"), an auxiliary, modal or negation word. Otherwise the period
+// stays a sentence boundary and the clause HOLDs (drafts and sources alike).
 // shortcut: closed English abbreviation tables; extend them only by ruling.
 const ENTITY_ROLES = new Set(["subject", "object", "recipient", "topics"]);
 const TITLE_ABBR: ReadonlySet<string> = new Set(["dr", "mr", "mrs", "ms", "mx", "prof", "st", "mt", "fr", "rev"]);
@@ -926,7 +990,9 @@ function abbreviationPeriods(s: string, after: string): number[] | null {
       || (!!m && POSTNOMINAL_ABBR.has(base) && i > 0);
     if (!ok) return null;
     const next = last ? (/^\s+(\S+)/.exec(after)?.[1] ?? "") : toks[i + 1][0];
-    if (next && baseFormVerb(next.replace(/[^\p{L}]/gu, ""))) return null;
+    const nw = next.replace(/[^\p{L}']/gu, "");
+    if (nw && baseFormVerb(nw)) return null;
+    if (!last && predicateShaped(nw)) return null;
     if (last && after !== "" && !/^\s+\p{Ll}/u.test(after)) return null;
     for (let j = 0; j < w.length; j++) if (w[j] === ".") periods.push(at + j);
   }

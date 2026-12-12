@@ -138,6 +138,10 @@ export const MODALITY_CUES: Record<string, Modality> = {
   would: "WOULD",
   must: "MUST",
   can: "CAN", // MAY-class: "can be free" never backs "is free"
+  // REDTEAM27 fix C: "cannot"/"can't" keep CAN modality; their negation is the
+  // separate NEGATION_CUES slot ("Entry cannot be free" != "Entry is not free").
+  cannot: "CAN",
+  "can't": "CAN",
   "plans to": "PLANNED",
   planned: "PLANNED",
   expected: "EXPECTED",
@@ -406,6 +410,9 @@ export const EVENT_VOCAB = new Set([
   "releases", "session", "sessions", "rescheduled", "reschedule", "moved", "move",
   "moves", "relocated", "relocate", "postponed", "postpone", "previously", "now",
   "still", "online", "ends", "end", "shown", "installs", "doors",
+  // REDTEAM27 fix C: chain adverbs ("will certainly be") are compared residue,
+  // matched exactly against the source; they never prove the bare fact.
+  "certainly", "definitely", "also",
   "ticket", "tickets", "livestream",
   // REDTEAM4: material-link nouns (slides, recording, agenda, form ...) are NO
   // LONGER skipped here. They are part of link identity (pipeline.ts
