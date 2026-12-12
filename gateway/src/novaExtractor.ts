@@ -1,19 +1,147 @@
 // The live Nova implementation of the verifier's Extractor boundary, used by
-// cts-check in the deployed Lambda. It is NOT built yet: the deterministic core
-// treats Nova's clause segmentation and role spans as untrusted hints and
-// re-derives every cue itself (see verifier/src/extractor.ts, pipeline.ts), so
-// the model call is the only missing piece. Until it is built, constructing it
-// throws, which keeps cts-check honest rather than silently returning a verdict
-// over no markings. See GATEWAY-FIX-1.md "What the real SourceStore needs" for
-// the matching list for Nova.
+// cts-check in the deployed Lambda (N4). Nova 2 Lite is called through the
+// Bedrock Converse API via the Global cross-Region inference profile
+// (global.amazon.nova-2-lite-v1:0) from Sydney. Its output is treated as
+// UNTRUSTED hints: the deterministic core re-derives every cue, checks leftover
+// words and owns all matching/conflict/coverage (verifier/src/pipeline.ts,
+// verify.ts). This boundary only turns Nova's reply into clause/span structure;
+// any parse failure or junk fails closed so the draft HOLDs.
+//
+// The verifier Extractor is synchronous, so a live model call cannot happen
+// mid-run. NovaExtractor is therefore an AsyncExtractorSource: cts-check calls
+// prepare([draft, ...sourceTexts]) once, which fetches markings for every text
+// and returns a synchronous replay Extractor the verifier then drives.
+//
+// The @aws-sdk/client-bedrock-runtime import is dynamic and lives only inside
+// the network call, so `node --test` (and the pure-parser unit tests) run with
+// nothing installed. Postgres stays a named seam for the Amplify step
+// (postgresSourceStore.ts).
 
-import type { Extractor, Extraction } from "../../verifier/src/extractor.ts";
+import { withRawOffsets } from "../../verifier/src/extractor.ts";
+import type { Extractor, Extraction, ExtractedClause } from "../../verifier/src/extractor.ts";
+import type { AsyncExtractorSource } from "./checkTool.ts";
 
-export class NovaExtractor implements Extractor {
-  extractDraft(_text: string, _eventId: string): Extraction {
-    throw new Error("NovaExtractor not implemented: the live Nova markings call is not built yet");
+export const NOVA_MODEL_ID = "global.amazon.nova-2-lite-v1:0";
+export const NOVA_REGION = "ap-southeast-2";
+
+export interface NovaOptions {
+  region?: string;
+  modelId?: string;
+  // Override the model call (tests). Default calls Bedrock Converse.
+  converse?: (text: string) => Promise<string>;
+}
+
+// Fail-closed extraction: one clause with raw offsets -1, which the core
+// rejects, so the text HOLDs instead of the caller throwing on bad model output.
+function failClosed(text: string): Extraction {
+  return { clauses: [{ clauseId: "unknown", sentenceId: "s", text, start: -1, end: -1 }] };
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+// Pull the first balanced JSON object out of a model reply that may be wrapped
+// in prose or a ```json fence. Returns null on any failure.
+function extractJsonObject(modelText: string): Record<string, unknown> | null {
+  const direct = tryParse(modelText);
+  if (direct) return direct;
+  const start = modelText.indexOf("{");
+  const end = modelText.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  return tryParse(modelText.slice(start, end + 1));
+}
+
+function tryParse(s: string): Record<string, unknown> | null {
+  try {
+    const o = JSON.parse(s);
+    return isObject(o) ? o : null;
+  } catch {
+    return null;
   }
-  extractSource(_text: string): Extraction {
-    throw new Error("NovaExtractor not implemented: the live Nova markings call is not built yet");
+}
+
+// Turn Nova's reply into an Extraction. UNTRUSTED: reads ONLY the clause
+// structural fields and never any verdict/hash/receipt/team field a model might
+// smuggle in. Any missing/invalid shape fails closed. The core re-validates
+// everything, so a wrong span only causes a HOLD, never a false CLEAR.
+export function parseNovaExtraction(modelText: string, rawText: string): Extraction {
+  const obj = extractJsonObject(modelText);
+  if (!obj || !Array.isArray(obj.clauses) || obj.clauses.length === 0) return failClosed(rawText);
+  const clauses: ExtractedClause[] = [];
+  for (let i = 0; i < obj.clauses.length; i++) {
+    const c = obj.clauses[i] as Record<string, unknown>;
+    if (!isObject(c) || typeof c.text !== "string" || c.text.length === 0) return failClosed(rawText);
+    const clause: ExtractedClause = {
+      clauseId: typeof c.clauseId === "string" ? c.clauseId : `c${i}`,
+      sentenceId: typeof c.sentenceId === "string" ? c.sentenceId : "s1",
+      text: c.text,
+    };
+    if (c.frame !== undefined) clause.frame = c.frame as ExtractedClause["frame"];
+    if (isObject(c.spans)) clause.spans = c.spans as ExtractedClause["spans"];
+    if (c.kindHint === "fact" || c.kindHint === "framing") clause.kindHint = c.kindHint;
+    clauses.push(clause);
+  }
+  return withRawOffsets(rawText, { clauses });
+}
+
+// The Converse system + user prompt. The model returns clause segmentation and
+// role spans as JSON; it is advisory, so the wording stays simple.
+export function novaSystemPrompt(): string {
+  return [
+    "You segment a short announcement into clauses and label role spans for a downstream checker.",
+    "Return ONLY JSON of the form {\"clauses\":[{\"clauseId\":\"c1\",\"sentenceId\":\"s1\",\"text\":\"<exact clause text>\",\"frame\":\"F1\",\"spans\":{\"subject\":{\"start\":0,\"end\":6,\"surface\":\"Hall B\"},\"relationVerb\":{...},\"value\":{...}}}]}.",
+    "start and end are UTF-16 offsets into the clause text. surface is the exact substring. Do not add commentary, verdicts, or any other field.",
+  ].join(" ");
+}
+
+export class NovaExtractor implements AsyncExtractorSource {
+  private readonly region: string;
+  private readonly modelId: string;
+  private readonly converse: (text: string) => Promise<string>;
+
+  constructor(opts: NovaOptions = {}) {
+    this.region = opts.region ?? NOVA_REGION;
+    this.modelId = opts.modelId ?? NOVA_MODEL_ID;
+    this.converse = opts.converse ?? ((text) => this.bedrockConverse(text));
+  }
+
+  // Fetch markings for every text once, then hand the verifier a synchronous
+  // replay Extractor. A text the model failed on replays its fail-closed
+  // extraction, so that text HOLDs.
+  async prepare(texts: string[]): Promise<Extractor> {
+    const byText = new Map<string, Extraction>();
+    for (const t of texts) {
+      if (byText.has(t.trim())) continue;
+      let modelText = "";
+      try {
+        modelText = await this.converse(t);
+      } catch {
+        modelText = "";
+      }
+      byText.set(t.trim(), parseNovaExtraction(modelText, t));
+    }
+    const lookup = (text: string): Extraction => {
+      const hit = byText.get(text.trim());
+      return hit ? withRawOffsets(text, hit) : failClosed(text);
+    };
+    return { extractDraft: lookup, extractSource: lookup };
+  }
+
+  // The single Bedrock Converse call. @aws-sdk/client-bedrock-runtime ships in
+  // the nodejs22.x runtime; the dynamic import keeps it out of the local tests.
+  private async bedrockConverse(text: string): Promise<string> {
+    const { BedrockRuntimeClient, ConverseCommand } = await import("@aws-sdk/client-bedrock-runtime");
+    const client = new BedrockRuntimeClient({ region: this.region });
+    const out = await client.send(
+      new ConverseCommand({
+        modelId: this.modelId,
+        system: [{ text: novaSystemPrompt() }],
+        messages: [{ role: "user", content: [{ text }] }],
+        inferenceConfig: { temperature: 0, maxTokens: 2000 },
+      }),
+    );
+    const parts = out.output?.message?.content ?? [];
+    return parts.map((p) => (typeof p.text === "string" ? p.text : "")).join("");
   }
 }

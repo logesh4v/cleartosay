@@ -7,7 +7,6 @@
 
 export interface CheckEvent {
   draft: string;
-  team: string;
 }
 export interface VerifyEvent {
   receiptId: string;
@@ -21,9 +20,12 @@ function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
 
+// Note: cts-check no longer accepts a caller team. The tenant is the
+// server-configured CTS_TEAM (N5), so any team field on the event is ignored
+// here on purpose.
 export function parseCheckEvent(event: unknown): CheckEvent {
   const e = (event ?? {}) as Record<string, unknown>;
-  return { draft: str(e.draft), team: str(e.team) };
+  return { draft: str(e.draft) };
 }
 
 export function parseVerifyEvent(event: unknown): VerifyEvent {

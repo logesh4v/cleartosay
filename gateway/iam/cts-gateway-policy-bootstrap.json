@@ -1,0 +1,32 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PolicyEngineConfigurationBootstrap",
+      "Effect": "Allow",
+      "Action": "bedrock-agentcore:GetPolicyEngine",
+      "Resource": "arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:policy-engine/*"
+    },
+    {
+      "Sid": "PolicyEngineAuthorizationBootstrap",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:AuthorizeAction",
+        "bedrock-agentcore:PartiallyAuthorizeActions"
+      ],
+      "Resource": [
+        "arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:policy-engine/*",
+        "arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway/GATEWAY_ID"
+      ]
+    },
+    {
+      "Sid": "PolicySessionWorkloadIdentityBootstrap",
+      "Effect": "Allow",
+      "Action": "bedrock-agentcore:GetWorkloadAccessToken",
+      "Resource": [
+        "arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:workload-identity-directory/default",
+        "arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:workload-identity-directory/default/workload-identity/GATEWAY_ID*"
+      ]
+    }
+  ]
+}

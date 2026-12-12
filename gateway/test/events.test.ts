@@ -6,11 +6,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseCheckEvent, parseVerifyEvent, parsePublishEvent } from "../src/events.ts";
 
-test("parseCheckEvent reads draft and team from top-level fields", () => {
-  assert.deepEqual(parseCheckEvent({ draft: "Hall B has 80 seats.", team: "team-madurai" }), {
-    draft: "Hall B has 80 seats.",
-    team: "team-madurai",
-  });
+test("parseCheckEvent reads only draft and ignores any caller team (N5)", () => {
+  const parsed = parseCheckEvent({ draft: "Hall B has 80 seats.", team: "team-attacker" });
+  assert.deepEqual(parsed, { draft: "Hall B has 80 seats." });
+  assert.equal("team" in parsed, false);
 });
 
 test("parseVerifyEvent reads receiptId", () => {
@@ -24,8 +23,8 @@ test("parsePublishEvent reads receiptId and text and ignores any caller channel 
 });
 
 test("missing or wrong-typed fields coerce to empty strings", () => {
-  assert.deepEqual(parseCheckEvent({}), { draft: "", team: "" });
-  assert.deepEqual(parseCheckEvent(null), { draft: "", team: "" });
+  assert.deepEqual(parseCheckEvent({}), { draft: "" });
+  assert.deepEqual(parseCheckEvent(null), { draft: "" });
   assert.deepEqual(parseVerifyEvent({ receiptId: 42 }), { receiptId: "" });
   assert.deepEqual(parsePublishEvent({ receiptId: "r1" }), { receiptId: "r1", text: "" });
 });

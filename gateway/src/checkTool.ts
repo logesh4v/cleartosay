@@ -1,12 +1,15 @@
 // cts-check - the ONE place a receipt is created (B1). It is handed only the
-// draft and the team id. It loads that team's approved sources, policy, channel
-// and TTL itself (SourceStore), gets the Nova markings itself (the injected
-// Extractor), runs the real deterministic verifier (verify.ts), and ONLY on a
-// CLEAR verdict issues one receipt and persists it. No caller passes a verdict,
-// a hash, markings or a channel in as trusted input: the verdict comes from the
-// verifier over server-loaded sources, the hash is the verifier's own draftHash,
-// and the team/channel come from the SourceStore. Only cts-check's execution
-// role holds dynamodb:PutItem, so this function is the sole receipt-minting path.
+// draft text. The tenant (team) is the SERVER-configured CTS_TEAM, never a
+// caller input (N5): the caller cannot select another team's approved data or
+// mint a receipt for it. cts-check loads that team's approved sources, policy,
+// channel and TTL itself (SourceStore), gets the Nova markings itself (the
+// injected Extractor), runs the real deterministic verifier (verify.ts), and
+// ONLY on a CLEAR verdict issues one receipt and persists it. No caller passes
+// a verdict, a hash, markings, a team or a channel in as trusted input: the
+// verdict comes from the verifier over server-loaded sources, the hash is the
+// verifier's own draftHash, and the team/channel come from the SourceStore.
+// Only cts-check's execution role holds dynamodb:PutItem, so this function is
+// the sole receipt-minting path.
 
 import { verify } from "../../verifier/src/verify.ts";
 import { issueReceipt } from "../../verifier/src/receipt.ts";
@@ -15,14 +18,25 @@ import type { SourceStore } from "./sourceStore.ts";
 import type { ReceiptStore } from "./receiptStore.ts";
 
 export interface CheckInputPublic {
-  draft: string; // the exact text to check and, on CLEAR, publish later
-  team: string; // the tenant; everything else is loaded server-side from it
+  draft: string; // the ONLY caller-supplied value: the exact text to check
+}
+
+// The live Nova boundary must fetch its markings asynchronously, which the
+// synchronous verifier Extractor cannot do mid-run. Such a source exposes
+// prepare(texts): it is handed the draft plus every source text up front and
+// returns a synchronous Extractor the verifier then replays. A ready Extractor
+// (the fixture replay or a test stub) has no prepare and is used directly.
+// Either way the deterministic core re-derives every cue, so the markings are
+// untrusted hints.
+export interface AsyncExtractorSource {
+  prepare(texts: string[]): Promise<Extractor>;
 }
 
 export interface CheckDeps {
   sourceStore: SourceStore;
-  extractor: Extractor; // the Nova boundary (StubExtractor in tests, Nova in prod)
+  extractor: Extractor | AsyncExtractorSource; // the Nova boundary
   receiptStore: ReceiptStore; // only cts-check's role can PutItem here
+  team: string; // the server-configured tenant (CTS_TEAM); never a caller input
   now?: () => number; // epoch seconds, injectable for tests
 }
 
@@ -34,18 +48,31 @@ export interface CheckOutput {
   reason?: string; // HOLD reason (verifier reason, unknown_team, bad_request)
 }
 
+function isAsyncSource(e: Extractor | AsyncExtractorSource): e is AsyncExtractorSource {
+  return typeof (e as AsyncExtractorSource).prepare === "function";
+}
+
 export async function checkDraft(input: CheckInputPublic, deps: CheckDeps): Promise<CheckOutput> {
-  if (!input || typeof input.draft !== "string" || typeof input.team !== "string" || input.team.length === 0) {
+  if (!input || typeof input.draft !== "string") {
     return { verdict: "HOLD", reason: "bad_request" };
   }
-  const ctx = await deps.sourceStore.loadTeam(input.team);
+  if (typeof deps.team !== "string" || deps.team.length === 0) {
+    return { verdict: "HOLD", reason: "no_tenant" };
+  }
+  const ctx = await deps.sourceStore.loadTeam(deps.team);
   if (!ctx) return { verdict: "HOLD", reason: "unknown_team" };
 
+  // Resolve the synchronous Extractor the verifier needs. For the live Nova
+  // source, fetch markings for the draft and every source text first.
+  const extractor = isAsyncSource(deps.extractor)
+    ? await deps.extractor.prepare([input.draft, ...ctx.sources.map((s) => s.text)])
+    : deps.extractor;
+
   // Run the real verifier over the team's server-loaded sources. The caller
-  // cannot supply or influence the verdict or the hash.
+  // cannot supply or influence the verdict, the hash or the team.
   const result = verify(
     { draft: input.draft, eventId: ctx.eventId, sources: ctx.sources, policy: ctx.policy },
-    deps.extractor,
+    extractor,
   );
   if (result.verdict !== "CLEAR") {
     return { verdict: "HOLD", reason: result.reason };
@@ -55,7 +82,7 @@ export async function checkDraft(input: CheckInputPublic, deps: CheckDeps): Prom
   // team's own channel, and persist it. issueReceipt returns null for any
   // non-CLEAR verdict, a second guard against minting for unchecked text.
   const receipt = issueReceipt(result, {
-    team: input.team,
+    team: deps.team,
     channel: ctx.channel,
     ttlSeconds: ctx.ttlSeconds,
     now: deps.now,

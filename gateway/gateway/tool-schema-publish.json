@@ -1,16 +1,14 @@
-{
-  "inlinePayload": [
-    {
-      "name": "publish_post",
-      "description": "Publish the exact CLEAR text to the receipt's own bound channel. Refuses unless a valid, unused, unexpired receipt exists for receiptId, the receipt belongs to this tenant, and SHA-256(text) equals the hash stored with that receipt. Marks the receipt used atomically before it delivers, so a receipt is single use. The destination is the channel bound to the receipt; it is not a caller input.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "receiptId": { "type": "string", "description": "The receipt id that a CLEAR get_verification returned in this session." },
-          "text": { "type": "string", "description": "The exact post text to publish. Re-hashed and bound to the receipt." }
-        },
-        "required": ["receiptId", "text"]
-      }
+[
+  {
+    "name": "publish_post",
+    "description": "Publish the exact CLEAR text to the receipt's own bound channel. Refuses unless a valid, unused, unexpired receipt exists for receiptId, the receipt belongs to this tenant, and SHA-256(text) equals the hash stored with that receipt. Marks the receipt used atomically before it delivers, so a receipt is single use. The destination is the channel bound to the receipt; it is not a caller input.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "receiptId": { "type": "string", "description": "The receipt id that a CLEAR get_verification returned in this session." },
+        "text": { "type": "string", "description": "The exact post text to publish. Re-hashed and bound to the receipt." }
+      },
+      "required": ["receiptId", "text"]
     }
-  ]
-}
+  }
+]

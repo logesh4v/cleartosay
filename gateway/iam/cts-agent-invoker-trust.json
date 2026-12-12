@@ -2,9 +2,9 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "OwnerAccountMayAssumeForDenyTest",
+      "Sid": "OnlyD5TesterMayAssume",
       "Effect": "Allow",
-      "Principal": { "AWS": "arn:aws:iam::633898796092:root" },
+      "Principal": { "AWS": "arn:aws:iam::633898796092:role/cts-d5-tester" },
       "Action": "sts:AssumeRole"
     }
   ]

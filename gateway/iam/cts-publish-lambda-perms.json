@@ -14,12 +14,21 @@
       "Resource": "arn:aws:dynamodb:ap-southeast-2:633898796092:table/cts-receipts"
     },
     {
-      "Sid": "DeliverToReceiverFunctionUrl",
+      "Sid": "InvokeReceiverFunctionUrl",
       "Effect": "Allow",
-      "Action": ["lambda:InvokeFunctionUrl", "lambda:InvokeFunction"],
+      "Action": "lambda:InvokeFunctionUrl",
       "Resource": "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-receiver",
       "Condition": {
         "StringEquals": { "lambda:FunctionUrlAuthType": "AWS_IAM" }
+      }
+    },
+    {
+      "Sid": "InvokeReceiverViaFunctionUrl",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-receiver",
+      "Condition": {
+        "Bool": { "lambda:InvokedViaFunctionUrl": "true" }
       }
     }
   ]

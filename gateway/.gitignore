@@ -1,2 +1,7 @@
 node_modules/
 dist/
+
+# Generated at deploy time from the placeholder templates (OWNER-IAM 16/18),
+# carrying the live gateway and policy-engine ids. Never committed.
+iam/*.filled.json
+gateway/*.filled.cedar

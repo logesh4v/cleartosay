@@ -7,15 +7,17 @@ here is deployed. All of it is in Sydney (`ap-southeast-2`), matching
 
 ## What a publish is
 
-1. The app invokes **`cts-check`** (a dedicated Lambda) with just the draft text
-   and the team id. cts-check loads that team's approved sources, policy, channel
-   and TTL itself, gets the Nova markings itself, runs the deterministic verifier
-   (`../verifier`), and **only on CLEAR** mints one random 256-bit receipt id
-   (never a hash of the text) bound to the exact text's SHA-256, the team, the
-   channel, an expiry and `used=false`, and writes it to DynamoDB. No caller
-   passes a verdict, hash, team or channel in as trusted input, and **only
-   cts-check's role holds `dynamodb:PutItem`** - it is the sole receipt-minting
-   path (`src/checkTool.ts`, `../verifier/src/receipt.ts`).
+1. The app invokes **`cts-check`** (a dedicated Lambda) with just the draft
+   text. The tenant (team) is the **server-configured `CTS_TEAM`**, never a
+   caller input (N5): the caller cannot select another team's approved data or
+   mint a receipt for it. cts-check loads that team's approved sources, policy,
+   channel and TTL itself, gets the Nova markings itself, runs the deterministic
+   verifier (`../verifier`), and **only on CLEAR** mints one random 256-bit
+   receipt id (never a hash of the text) bound to the exact text's SHA-256, the
+   team, the channel, an expiry and `used=false`, and writes it to DynamoDB. No
+   caller passes a verdict, hash, team or channel in as trusted input, and
+   **only cts-check's role holds `dynamodb:PutItem`** - it is the sole
+   receipt-minting path (`src/checkTool.ts`, `../verifier/src/receipt.ts`).
 2. The agent calls the gateway tool **`get_verification(receiptId)`**, which
    returns `CLEAR` only for a receipt that exists, belongs to this tenant, is
    unexpired and is unused.
@@ -39,8 +41,13 @@ here is deployed. All of it is in Sydney (`ap-southeast-2`), matching
 | `../verifier/src/receipt.ts` | the receipt-issue hook (the one verifier edit) |
 | `src/checkTool.ts` | `checkDraft` - the ONLY receipt writer (cts-check) |
 | `src/sourceStore.ts` | `SourceStore` contract + in-memory fake (tests) |
-| `src/postgresSourceStore.ts` | the real Amplify Postgres source store (not built yet) |
-| `src/novaExtractor.ts` | the live Nova markings boundary (not built yet) |
+| `src/postgresSourceStore.ts` | the real Amplify Postgres source store (named seam, not built yet) |
+| `src/novaExtractor.ts` | the live Nova 2 Lite markings boundary (Bedrock Converse) |
+| `src/fixtureSourceStore.ts` | D5 harness SourceStore (two-team bundled fixture; NOT the product) |
+| `src/fixtureExtractor.ts` | D5 harness Extractor (replays fixture markings; fails closed) |
+| `src/d5Fixture.ts` | loader + types for the D5 harness fixture |
+| `fixtures/d5-fixture.json` | bundled read-only two-team D5 harness fixture (generated) |
+| `scripts/make-d5-fixture.ts` | dev generator for `fixtures/d5-fixture.json` |
 | `src/receiptStore.ts` | `ReceiptStore` contract + in-memory store (tests) |
 | `src/dynamoStore.ts` | DynamoDB store for the Lambdas (AWS SDK isolated here) |
 | `src/dynamoCommands.ts` | pure DynamoDB command builders (unit-tested conditions) |
@@ -86,4 +93,9 @@ npm run build
 ```
 
 See `DEPLOY-PLAN.md` D0 for the zip commands. `node_modules/` and `dist/` are
-git-ignored; `package-lock.json` is committed and pins every dependency.
+git-ignored; `package-lock.json` is committed and pins every dependency. The
+bundle externalises `@aws-sdk/*`; the nodejs22.x runtime provides them, including
+`@aws-sdk/client-bedrock-runtime`, which `novaExtractor.ts` dynamically imports
+only inside its one Bedrock Converse call (so `node --test` needs nothing
+installed). The generated `.filled` policy copies (OWNER-IAM 16/18) are
+git-ignored too.

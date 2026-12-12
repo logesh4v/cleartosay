@@ -14,13 +14,37 @@
       "Resource": "arn:aws:dynamodb:ap-southeast-2:633898796092:table/cts-receipts"
     },
     {
-      "Sid": "RunNovaExtractor",
+      "Sid": "GrantGlobalCrisInferenceProfileRegionAccess",
       "Effect": "Allow",
       "Action": "bedrock:InvokeModel",
-      "Resource": [
-        "arn:aws:bedrock:ap-southeast-2:633898796092:inference-profile/global.amazon.nova-2-lite-v1:0",
-        "arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0"
-      ]
+      "Resource": "arn:aws:bedrock:ap-southeast-2:633898796092:inference-profile/global.amazon.nova-2-lite-v1:0",
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "ap-southeast-2" }
+      }
+    },
+    {
+      "Sid": "GrantGlobalCrisInferenceProfileInRegionModelAccess",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:ap-southeast-2::foundation-model/amazon.nova-2-lite-v1:0",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-southeast-2",
+          "bedrock:InferenceProfileArn": "arn:aws:bedrock:ap-southeast-2:633898796092:inference-profile/global.amazon.nova-2-lite-v1:0"
+        }
+      }
+    },
+    {
+      "Sid": "GrantGlobalCrisInferenceProfileGlobalModelAccess",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:::foundation-model/amazon.nova-2-lite-v1:0",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "unspecified",
+          "bedrock:InferenceProfileArn": "arn:aws:bedrock:ap-southeast-2:633898796092:inference-profile/global.amazon.nova-2-lite-v1:0"
+        }
+      }
     }
   ]
 }
