@@ -1997,15 +1997,86 @@ function extractCondition(text: string): { phrase: string; start: number } | nul
 // relations or frames. Every other function word between or after the roles
 // is a leftover and HOLDs ("Asha replaces with Meena", "Kiro supports Bedrock
 // at", "Asha gives guides by Priya"). Drafts and sources share this path.
-interface FrameConnector { words: readonly string[]; before: string; rel?: readonly string[]; frame?: readonly string[]; langStatus?: boolean; }
+// REDTEAM33 fix B: the table is two-way. `at` names the one position where a
+// row's connector is allowed (absent = any position directly before the
+// role); `required` means that position MUST carry the connector, so a
+// missing one HOLDs (connectorContract). Every connector a clause carries is
+// also a compared slot (Slots.connectors), on drafts and sources alike.
+//   postObject  - the recipient follows the object span, and the relation
+//                 verb span does not itself end in "to" ("gives guides to Priya";
+//                 the double object "gives Priya guides" takes no connector)
+//   postVerb    - the role follows the relation verb span, and that span does
+//                 not itself end in the connector ("goes to Priya" carries it
+//                 in the verb; "is replaced by Asha" needs it before the agent)
+//   postPredicate - a context span after the predicate (relation verb or
+//                 status) whose own first word is not a context lead word
+//                 ("free for students"; "free in Hall B" leads itself)
+type ConnectorAt = "postObject" | "postVerb" | "postPredicate";
+interface FrameConnector { words: readonly string[]; before: string; rel?: readonly string[]; frame?: readonly string[]; langStatus?: boolean; at?: ConnectorAt; required?: boolean; }
 const FRAME_CONNECTORS: readonly FrameConnector[] = [
-  { words: ["to"], before: "recipient", rel: ["GIVES", "ROUTES_TO"] }, // "gives badges to Priya", "goes to Priya"
-  { words: ["by"], before: "subject", frame: ["F7"] }, // the passive agent
+  { words: ["to"], before: "recipient", rel: ["GIVES"], at: "postObject", required: true }, // "gives badges to Priya"
+  { words: ["to"], before: "recipient", rel: ["ROUTES_TO"], at: "postVerb", required: true }, // "go Priya" HOLDs; "go to" carries it
+  { words: ["by"], before: "subject", frame: ["F7"], at: "postVerb", required: true }, // the passive agent
   { words: ["on", "at"], before: "date" }, // "starts at 9:30", "hosts 80 people on 13 March 2027"
   { words: ["and", "or"], before: "topics", rel: ["TOPIC"] }, // placement checked by listConnectors
-  { words: ["for"], before: "context" }, // "free for moderators"
+  { words: ["for"], before: "context", at: "postPredicate", required: true }, // "free for moderators"
   { words: ["in"], before: "status", langStatus: true }, // "The session is in English"
 ];
+// context spans that carry their own lead word need no connector
+const CONTEXT_SELF_LEADS: ReadonlySet<string> = new Set([...CONTEXT_LEADS, "as", "to", "near", "beside"]);
+
+// The position test of one row for role span `n`. Shared by the licence
+// (frameConnectors) and the requirement (connectorContract), so a connector
+// is allowed exactly where the frame says and required exactly there too.
+function connectorPosition(fc: FrameConnector, text: string, list: readonly NamedSpan[], n: NamedSpan): boolean {
+  if (!fc.at) return true;
+  const sp = (role: string) => list.find((x) => x.role === role)?.span;
+  const rv = sp("relationVerb");
+  const rvWords = rv ? text.slice(rv.start, rv.end).toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const verbCarries = rvWords.length > 0 && fc.words.includes(rvWords[rvWords.length - 1]);
+  if (fc.at === "postObject") {
+    const ob = sp("object");
+    return !!ob && ob.end <= n.span.start && !verbCarries;
+  }
+  if (fc.at === "postVerb") return !!rv && rv.end <= n.span.start && !verbCarries;
+  // postPredicate
+  const pred = rv ?? sp("status");
+  const first = text.slice(n.span.start, n.span.end).trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  return !!pred && pred.end <= n.span.start && !CONTEXT_SELF_LEADS.has(first);
+}
+
+// REDTEAM33 fix B: the required half of FRAME_CONNECTORS, and the compared
+// connector slot. Read-only over the coverage frameConnectors produced: the
+// connector of a role is the covered function word directly before its span
+// (a covered determiner of the role may sit between). A required position
+// with no connector HOLDs `missing connector: <word>`.
+function connectorContract(text: string, toks: readonly Tok[], list: readonly NamedSpan[], covered: ReadonlyArray<[number, number]>, frame: string,
+  relationId: string, status: string | undefined, zones: readonly { start: number; end: number }[]): { ok: true; slot: string[] } | { ok: false; reason: string } {
+  const isCovered = (t: Tok) => covered.some(([s, e]) => t.start >= s && t.end <= e);
+  const slot: string[] = [];
+  for (const n of list) {
+    let i = toks.findIndex((t) => t.start >= n.span.start) - 1;
+    if (i < -1) i = toks.length - 1;
+    if (i >= 0 && DETERMINER[toks[i].low] && isCovered(toks[i]) && /^\s+$/.test(text.slice(toks[i].end, n.span.start))) i--;
+    const prev = i >= 0 ? toks[i] : null;
+    const rows = FRAME_CONNECTORS.filter((fc) => fc.before === n.role
+      && (!fc.rel || fc.rel.includes(relationId)) && (!fc.frame || fc.frame.includes(frame))
+      && (!fc.langStatus || (statusCanonical(status ?? "") ?? "").startsWith("LANG_")));
+    const word = prev && isCovered(prev) && FUNCTION_WORDS.has(prev.low) && rows.some((fc) => fc.words.includes(prev.low)) ? prev.low : null;
+    // a role inside a validated report prefix or condition belongs to that
+    // grammar ("free when the student card is shown"), not to the frame
+    const inZone = zones.some((z) => n.span.start >= z.start && n.span.end <= z.end);
+    const required = inZone ? [] : rows.filter((fc) => fc.required && connectorPosition(fc, text, list, n));
+    for (const fc of required) {
+      if (!word || !fc.words.includes(word)) return { ok: false, reason: `missing connector: ${fc.words[0]}` };
+    }
+    // a required connector is fixed by frame and role order (both already
+    // typed), so it is not compared: "Meena is replaced by Asha" still backs
+    // "Asha replaces Meena". Every optional one is compared.
+    if (word && required.length === 0) slot.push(`${n.role}:${word}`);
+  }
+  return { ok: true, slot: slot.sort() };
+}
 function frameConnectors(text: string, list: readonly NamedSpan[], covered: ReadonlyArray<[number, number]>, frame: string,
   relationId: string, status: string | undefined): Array<[number, number]> {
   const out: Array<[number, number]> = [];
@@ -2023,7 +2094,8 @@ function frameConnectors(text: string, list: readonly NamedSpan[], covered: Read
     if (/[^\s\p{L}\p{N}']/u.test(text.slice(t.end, next.span.start).replace(/[\p{L}\p{N}']+/gu, ""))) continue;
     const ok = FRAME_CONNECTORS.some((fc) => fc.words.includes(t.low) && fc.before === next.role
       && (!fc.rel || fc.rel.includes(relationId)) && (!fc.frame || fc.frame.includes(frame))
-      && (!fc.langStatus || (statusCanonical(status ?? "") ?? "").startsWith("LANG_")));
+      && (!fc.langStatus || (statusCanonical(status ?? "") ?? "").startsWith("LANG_"))
+      && connectorPosition(fc, text, list, next));
     if (ok) out.push([t.start, t.end]);
   }
   // the F5 place fragment's one tail: "for" + a closed generic event noun
@@ -2179,13 +2251,39 @@ export const MATERIAL_NOUNS = new Set([
   "slides", "slide", "recording", "recordings", "signup", "signups", "handbook",
   "handbooks", "guide", "guides", "form", "forms", "agenda", "agendas",
 ]);
-function linkMaterial(toks: Tok[], linkSpan: Span): { material: string; ranges: Array<[number, number]> } {
+function linkMaterial(toks: Tok[], linkSpan: Span, list: readonly NamedSpan[]): { material: string; ranges: Array<[number, number]> } {
   const outside = toks.filter((t) => t.end <= linkSpan.start || t.start >= linkSpan.end);
   const ranges: Array<[number, number]> = [];
   const mats: string[] = [];
+  const isMat = (t: Tok) => t.low === "link" || t.low === "links" || MATERIAL_NOUNS.has(t.low);
   for (const t of outside) {
     if (t.low === "link" || t.low === "links") ranges.push([t.start, t.end]);
     else if (MATERIAL_NOUNS.has(t.low)) { mats.push(t.low); ranges.push([t.start, t.end]); }
+  }
+  // REDTEAM33 fix A: the link lead-in is a closed grammar, owned only when it
+  // is the WHOLE text before the link span and no other role precedes it:
+  //   [the|a|an] MATERIAL/LINK+ (is|are) [on|in]  LINK
+  // with "is" after a singular head noun and "are" after a plural one.
+  // Anything else before the link stays uncovered and HOLDs as a leftover.
+  const inRole = (t: Tok) => list.some((n) => t.start >= n.span.start && t.end <= n.span.end);
+  const pre = toks.filter((t) => t.end <= linkSpan.start && !inRole(t));
+  if (!list.some((n) => n.role !== "link" && n.span.end <= linkSpan.start) && pre.length >= 2) {
+    let i = 0;
+    const lead: Array<[number, number]> = [];
+    if (["the", "a", "an"].includes(pre[0].low)) { lead.push([pre[0].start, pre[0].end]); i = 1; }
+    // modifiers may be compared EVENT_VOCAB residue ("livestream"); the
+    // head noun directly before the copula is a material or link noun
+    while (i < pre.length && (isMat(pre[i]) || EVENT_VOCAB.has(pre[i].low))) i++;
+    const head = pre[i - 1];
+    const cop = pre[i];
+    const plural = !!head && /s$/.test(head.low);
+    if (head && isMat(head) && cop && cop.low === (plural ? "are" : "is")) {
+      lead.push([cop.start, cop.end]);
+      i++;
+      if (i < pre.length && (pre[i].low === "on" || pre[i].low === "in")) { lead.push([pre[i].start, pre[i].end]); i++; }
+      if (i === pre.length - 1 && ["the", "a", "an"].includes(pre[i].low)) { lead.push([pre[i].start, pre[i].end]); i++; }
+      if (i === pre.length) ranges.push(...lead);
+    }
   }
   return { material: mats.join("+"), ranges };
 }
@@ -2496,7 +2594,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   }
   let material = "";
   if (relationId === "LINK" && spanOf("link")) {
-    const lm = linkMaterial(toks, spanOf("link")!);
+    const lm = linkMaterial(toks, spanOf("link")!, sc.list);
     material = lm.material;
     covered.push(...lm.ranges);
   }
@@ -2511,7 +2609,15 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
   covered.push(...vg.chainCover);
   // REDTEAM32 fix C: the frame's own connectors, by exact position
   covered.push(...frameConnectors(text, sc.list, covered, c.frame, relationId, roles.status));
-  const lo = leftoverCheck(text, roles, covered, sc.list.map((n) => [n.span.start, n.span.end] as [number, number]), consumedCues, policy);
+  // REDTEAM33 fix B: a required connector that is missing HOLDs; the
+  // connectors present are a compared slot (read-only, covers nothing)
+  const cc = connectorContract(text, toks, sc.list, covered, c.frame, relationId, roles.status, exclusions);
+  if (!cc.ok) return { ...base, subjectKey, kind: "hold", reason: cc.reason };
+  // REDTEAM33 fix A: preRoleEnd 0, so no uncovered function word is
+  // discarded anywhere in the clause (prefix, between roles, tail). Validated
+  // lead-ins reach leftoverCheck already covered by their own grammar (report
+  // prefix, condition, invitation opener, link lead-in in linkMaterial).
+  const lo = leftoverCheck(text, roles, covered, sc.list.map((n) => [n.span.start, n.span.end] as [number, number]), consumedCues, policy, 0);
   if (!lo.ok) return { ...base, subjectKey, kind: "hold", reason: lo.reason };
 
   // Role-span integrity: a surviving fact clause must have every content role
@@ -2605,6 +2711,7 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     eventId: subjRes.orgWide ? "ORG_WIDE" : eventId,
     ...(fa.form !== undefined ? { finite: fa.form } : {}),
     ...(vg.key ? { verbGroup: vg.key } : {}),
+    ...(cc.slot.length ? { connectors: cc.slot } : {}),
   };
   // REDTEAM26 fix 2: the clause's own words for the lexical correction scan,
   // with every validated entity and link span blanked (same length), so a

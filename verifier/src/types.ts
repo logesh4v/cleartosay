@@ -91,6 +91,9 @@ export interface Slots {
   // progressive, arrangement (BE_TO, HAVE_TO) and, for an unknown-number
   // subject, the exact written finite form. Absent = simple. Compared exactly.
   verbGroup?: string;
+  // REDTEAM33 fix B: the frame connectors the clause carries, "role:word"
+  // sorted (pipeline.ts connectorContract). Absent = none. Compared exactly.
+  connectors?: string[];
 }
 
 export interface SourceFact {

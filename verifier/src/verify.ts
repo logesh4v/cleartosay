@@ -157,6 +157,7 @@ function diffSlots(d: Slots, f: Slots): string[] {
   if (JSON.stringify(d.residue ?? []) !== JSON.stringify(f.residue ?? [])) diffs.push("residue");
   if (finiteDiffers(d.finite, f.finite)) diffs.push("finite");
   if (verbGroupDiffers(d, f)) diffs.push("verb group");
+  if ((d.connectors ?? []).join(",") !== (f.connectors ?? []).join(",")) diffs.push("connector");
   return diffs;
 }
 
