@@ -5,7 +5,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, statSync, readdirSync, existsSync, mkdirSync, chmodSync } from "node:fs";
+// @ts-ignore - plain .mjs helper without type declarations
+import { validateD5Config, d5ConfigText } from "../scripts/d5.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -240,5 +242,155 @@ test("lambda: a direct production-tool payload is checked for the exact refusal"
     assert.equal(run("lambda", base, "hold:no_receipt").code, 1, "a CLEAR from production for a D5 receipt is a STOP");
     writeFileSync(`${base}.json`, JSON.stringify({ receiptId: "r", published: false, delivered: false, reason: "no_receipt" }));
     assert.equal(run("lambda", base, "refused:no_receipt").code, 0);
+  });
+});
+
+// ---- R5-m1: the live D5 copies' environments are read back exactly ----
+
+const D5_ENV = { CTS_RECEIPTS_TABLE: "cts-receipts-d5", CTS_REGION: "ap-southeast-2", CTS_TEAM: "team-a" };
+
+function writeD5Readback(dir: string, over: { verifyD5?: object | string; publishD5?: object | string } = {}) {
+  writeProdReadback(dir, { verifyArn: ARN("cts-verify-d5"), publishArn: ARN("cts-publish-d5") });
+  const put = (f: string, v: object | string | undefined, d: object) => writeFileSync(join(dir, f), typeof v === "string" ? v : JSON.stringify(v ?? d));
+  put("verify-d5-env.json", over.verifyD5, D5_ENV);
+  put("publish-d5-env.json", over.publishD5, { ...D5_ENV, CTS_WEBHOOK_ALLOWLIST: HOST });
+}
+
+const BAD_D5_COPIES: Array<Parameters<typeof writeD5Readback>[1]> = [
+  { verifyD5: { ...D5_ENV, CTS_TEAM: "team-b" } }, // case-10 STOP left on team-b
+  { publishD5: { ...D5_ENV, CTS_TEAM: "team-b", CTS_WEBHOOK_ALLOWLIST: HOST } },
+  { publishD5: { ...D5_ENV } }, // allow-list missing
+  { publishD5: { ...D5_ENV, CTS_WEBHOOK_ALLOWLIST: "attacker.example" } },
+  { verifyD5: { ...D5_ENV, CTS_RECEIPTS_TABLE: "cts-receipts" } }, // production table
+  { verifyD5: { ...D5_ENV, CTS_REGION: "us-east-1" } },
+  { verifyD5: "An error occurred (ResourceNotFoundException)" }, // unreadable
+];
+
+test("R5-m1 readback d5: PASS only when both live D5 copies are exact (D5 table, Sydney, team-a, allow-list)", () => {
+  withDir((dir) => {
+    writeD5Readback(dir);
+    const ok = run("readback", dir, "d5");
+    assert.equal(ok.code, 0, ok.out);
+  });
+  withDir((dir) => {
+    writeProdReadback(dir, { verifyArn: ARN("cts-verify-d5"), publishArn: ARN("cts-publish-d5") });
+    assert.equal(run("readback", dir, "d5").code, 1, "D5 copies not read back at all must STOP");
+  });
+  for (const over of BAD_D5_COPIES) {
+    withDir((dir) => {
+      writeD5Readback(dir, over);
+      const r = run("readback", dir, "d5");
+      assert.equal(r.code, 1, `expected STOP for ${JSON.stringify(over)}: ${r.out}`);
+    });
+  }
+});
+
+test("R5-m1 restored (D5.14): production restored AND both D5 copies back on team-a with the allow-list", () => {
+  const write = (dir: string, over: Parameters<typeof writeD5Readback>[1] = {}, prodOver: Parameters<typeof writeProdReadback>[1] = {}) => {
+    writeD5Readback(dir, over);
+    writeProdReadback(dir, prodOver);
+  };
+  withDir((dir) => {
+    write(dir);
+    const ok = run("restored", dir);
+    assert.equal(ok.code, 0, ok.out);
+  });
+  for (const over of BAD_D5_COPIES) {
+    withDir((dir) => {
+      write(dir, over);
+      assert.equal(run("restored", dir).code, 1, `expected STOP for ${JSON.stringify(over)}`);
+    });
+  }
+  withDir((dir) => {
+    write(dir, {}, { verifyArn: ARN("cts-verify-d5") });
+    assert.equal(run("restored", dir).code, 1, "a target still on a D5 copy must STOP");
+  });
+});
+
+// ---- R5-M1: the D5 CLI config is generated, minimal, 0600 and never evidence ----
+
+const FORBIDDEN_LINES = [
+  "aws_access_key_id = AKIAEXAMPLE",
+  "aws_secret_access_key = secretexample",
+  "aws_session_token = tokenexample",
+  "credential_process = /usr/local/bin/get-creds",
+  "sso_start_url = https://example.awsapps.com/start",
+  "sso_session = my-sso",
+  "endpoint_url = https://proxy.example",
+  "services = custom",
+  "credential_source = Environment",
+];
+
+test("R5-M1 generated config: exactly the two D5 role profiles; every forbidden key or section is rejected", () => {
+  const text: string = d5ConfigText();
+  assert.deepEqual(validateD5Config(text), []);
+  assert.deepEqual(
+    [...text.matchAll(/^\[(.*)\]$/gm)].map((m) => m[1]),
+    ["profile cts-d5-tester", "profile cts-agent-invoker"],
+  );
+  for (const line of FORBIDDEN_LINES) {
+    const key = line.split(" ")[0];
+    assert.ok(!text.includes(key), `generated config has no ${key}`);
+    const bad = text.replace("region = ap-southeast-2\n", `region = ap-southeast-2\n${line}\n`);
+    assert.ok(validateD5Config(bad).some((p: string) => p.includes(key)), `${key} must be rejected`);
+  }
+  for (const section of ["[default]", "[profile work]", "[sso-session my-sso]", "[services custom]"]) {
+    assert.ok(validateD5Config(`${section}\nregion = ap-southeast-2\n\n${text}`).length > 0, `${section} must be rejected`);
+  }
+  assert.ok(validateD5Config(text.replace("source_profile = default", "source_profile = work")).length > 0, "wrong source profile");
+  assert.ok(validateD5Config(text.replace("role/cts-d5-tester", "role/admin")).length > 0, "wrong role ARN");
+  assert.ok(validateD5Config(text.replace(/\[profile cts-agent-invoker\][\s\S]*$/, "")).length > 0, "missing profile");
+});
+
+test("R5-M1 awsconfig: writes a mode-0600 file outside the evidence folder; evidence gets only names and role ARNs", () => {
+  withDir((root) => {
+    const E = join(root, "d5-evidence");
+    mkdirSync(E);
+    const C = join(root, "cts-d5-tmp", "aws-config");
+    const r = run("awsconfig", C, E);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(statSync(C).mode & 0o777, 0o600);
+    assert.equal(statSync(join(root, "cts-d5-tmp")).mode & 0o777, 0o700);
+    assert.equal(readFileSync(C, "utf8"), d5ConfigText());
+    assert.equal(run("checkconfig", C).code, 0);
+    assert.deepEqual(readdirSync(E), ["d5-profiles.txt"]);
+    assert.equal(
+      readFileSync(join(E, "d5-profiles.txt"), "utf8"),
+      "cts-d5-tester arn:aws:iam::633898796092:role/cts-d5-tester\ncts-agent-invoker arn:aws:iam::633898796092:role/cts-agent-invoker\n",
+    );
+    assert.equal(run("awsconfig", C, E).code, 1, "an existing config from an earlier run is a STOP");
+    chmodSync(C, 0o644);
+    assert.equal(run("checkconfig", C).code, 1, "a world-readable config is a STOP");
+    writeFileSync(C, d5ConfigText() + "credential_process = /bin/echo\n", { mode: 0o600 });
+    chmodSync(C, 0o600);
+    assert.equal(run("checkconfig", C).code, 1, "an edited config with a forbidden key is a STOP");
+  });
+  withDir((root) => {
+    const E = join(root, "d5-evidence");
+    mkdirSync(E);
+    const r = run("awsconfig", join(E, "aws-config"), E);
+    assert.equal(r.code, 1, "a config path inside the evidence folder is refused");
+    assert.ok(!existsSync(join(E, "aws-config")));
+  });
+});
+
+test("R5-M1 cleanup: STOP while the config exists or any evidence file is or holds an AWS config", () => {
+  withDir((root) => {
+    const E = join(root, "d5-evidence");
+    mkdirSync(E);
+    const C = join(root, "cts-d5-tmp", "aws-config");
+    assert.equal(run("awsconfig", C, E).code, 0);
+    writeFileSync(join(E, "identities.txt"), "arn:aws:sts::633898796092:assumed-role/cts-d5-tester/x\n");
+    writeFileSync(join(E, "home-config.sha256"), "abc  /Users/logesh/.aws/config\n");
+    assert.equal(run("cleanup", C, E).code, 1, "config still present must STOP");
+    rmSync(C);
+    const ok = run("cleanup", C, E);
+    assert.equal(ok.code, 0, ok.out);
+    writeFileSync(join(E, "aws-config"), "region = x\n");
+    assert.equal(run("cleanup", C, E).code, 1, "an aws-config file in evidence must STOP");
+    rmSync(join(E, "aws-config"));
+    mkdirSync(join(E, "sub"));
+    writeFileSync(join(E, "sub", "notes.txt"), "[profile work]\ncredential_process = /bin/x\n");
+    assert.equal(run("cleanup", C, E).code, 1, "config content anywhere in evidence must STOP");
   });
 });

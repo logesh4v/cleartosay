@@ -24,13 +24,24 @@
 //                                      points the cts-gateway's two targets at the production
 //                                      tool Lambdas or the D5 copies (idempotent, R4-B1).
 //   node d5.mjs readback <dir> [prod|d5]
-//                                      production tool env + gateway target read-back (R4-M1).
+//                                      production tool env + gateway target read-back (R4-M1);
+//                                      d5 mode also requires both D5-copy envs exact (R5-m1).
+//   node d5.mjs restored <dir>         D5.14: readback prod + both D5-copy envs back on team-a (R5-m1).
 //   node d5.mjs gate0 <dir>            no D5 receipt reachable: D5 artefacts gone + readback prod.
+//   node d5.mjs awsconfig <cfg> <evidenceDir>
+//                                      writes the minimal generated D5 CLI config (mode 0600,
+//                                      never inside the evidence folder) and records only the
+//                                      two profile names and role ARNs as evidence (R5-M1).
+//   node d5.mjs checkconfig <cfg>      the D5 config is exactly the generated file, mode 0600.
+//   node d5.mjs cleanup <cfg> <evidenceDir>
+//                                      STOP if the D5 config still exists or any evidence file
+//                                      is or contains an AWS config (R5-M1).
 //
 // The draft is NEVER changed for correlation: correlation is the receipt id
 // cts-check-d5 returned plus the Lambda request id from its log tail.
 
-import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, chmodSync, statSync } from "node:fs";
+import { dirname, resolve, sep, basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const DRAFT_A = "Hall B has 80 seats.";
@@ -190,12 +201,32 @@ function main(argv) {
     if (r.problems.length) stop(r.problems.join("; "));
     pass(r.summary);
   }
+  if (cmd === "restored") {
+    const r = restored(a);
+    if (r.problems.length) stop(r.problems.join("; "));
+    pass(r.summary);
+  }
   if (cmd === "gate0") {
     const r = gate0(a);
     if (r.problems.length) stop(r.problems.join("; "));
     pass(r.summary);
   }
-  stop(`usage: d5.mjs mint|nomint|body|expect|count|lambda|retarget|readback|gate0 ...`);
+  if (cmd === "awsconfig") {
+    const r = writeD5Config(a, b);
+    if (r.problems.length) stop(r.problems.join("; "));
+    pass(r.summary);
+  }
+  if (cmd === "checkconfig") {
+    const p = checkD5ConfigFile(a);
+    if (p.length) stop(p.join("; "));
+    pass(`${a} is the generated D5 config (two role profiles, mode 0600)`);
+  }
+  if (cmd === "cleanup") {
+    const p = cleanupCheck(a, b);
+    if (p.length) stop(p.join("; "));
+    pass(`D5 config ${a} is gone and no evidence file holds an AWS config`);
+  }
+  stop(`usage: d5.mjs mint|nomint|body|expect|count|lambda|retarget|readback|restored|gate0|awsconfig|checkconfig|cleanup ...`);
 }
 
 // ---------------------------------------------------------------------------
@@ -274,7 +305,146 @@ export function readback(dir, mode = "prod") {
   }
   const names = Object.keys(seen).sort().join(",");
   if (names !== "ctsPublish,ctsVerify" || files.length !== 2) problems.push(`expected exactly targets ctsPublish,ctsVerify, found [${names}] in ${files.length} file(s)`);
-  return { problems, summary: `production tools on cts-receipts/team-a with allow-list ${host ? host[1] : "?"}; gateway targets -> ${want ? `${want.ctsVerify}, ${want.ctsPublish}` : "?"}` };
+  // R5-m1: when the targets are the D5 copies, the copies' own environments are
+  // what serves traffic, so they must be exact too before D5.0 can PASS.
+  if (mode === "d5") d5CopyEnvs(dir, host ? host[1] : "?", problems);
+  const copies = mode === "d5" ? "; D5 copies on cts-receipts-d5/team-a with the allow-list" : "";
+  return { problems, summary: `production tools on cts-receipts/team-a with allow-list ${host ? host[1] : "?"}; gateway targets -> ${want ? `${want.ctsVerify}, ${want.ctsPublish}` : "?"}${copies}` };
+}
+
+// R5-m1: the D5 tool copies' environments, read into verify-d5-env.json and
+// publish-d5-env.json: exactly the D5 table, Sydney, team-a, and on publish the
+// receiver host allow-list. A copy left on team-b (case 10 STOP) is a STOP.
+const D5_ENV = { CTS_RECEIPTS_TABLE: "cts-receipts-d5", CTS_REGION: REGION, CTS_TEAM: "team-a" };
+function d5CopyEnvs(dir, host, problems) {
+  exactEnv("cts-verify-d5", parseJson(readMaybe(`${dir}/verify-d5-env.json`)), D5_ENV, problems);
+  exactEnv("cts-publish-d5", parseJson(readMaybe(`${dir}/publish-d5-env.json`)), { ...D5_ENV, CTS_WEBHOOK_ALLOWLIST: host }, problems);
+}
+
+// D5.14: production path restored (targets on production, production envs
+// exact) AND both D5 copies back on team-a with the allow-list, so a later
+// D5.0 starts from a known state.
+export function restored(dir) {
+  const rb = readback(dir, "prod");
+  const problems = [...rb.problems];
+  const url = readMaybe(`${dir}/receiver-url.txt`).trim();
+  const host = /^https:\/\/([a-z0-9]+\.lambda-url\.ap-southeast-2\.on\.aws)\/$/.exec(url);
+  d5CopyEnvs(dir, host ? host[1] : "?", problems);
+  return { problems, summary: `${rb.summary}; D5 copies back on cts-receipts-d5/team-a with the allow-list` };
+}
+
+// ---------------------------------------------------------------------------
+// R5-M1: the D5 role-chaining CLI config is GENERATED, never copied from the
+// owner's ~/.aws/config. It holds only the two D5 role profiles; the chain's
+// source is the name `default`, whose credentials the CLI reads from the
+// owner's shared credentials file (~/.aws/credentials, unchanged). It lives in
+// a mode-0600 file outside the evidence folder and D5.15 deletes it.
+
+export const D5_PROFILES = [
+  { name: "cts-d5-tester", roleArn: `arn:aws:iam::${ACCOUNT}:role/cts-d5-tester`, source: "default" },
+  { name: "cts-agent-invoker", roleArn: `arn:aws:iam::${ACCOUNT}:role/cts-agent-invoker`, source: "cts-d5-tester" },
+];
+
+export function d5ConfigText() {
+  return D5_PROFILES.map((p) => `[profile ${p.name}]\nrole_arn = ${p.roleArn}\nsource_profile = ${p.source}\nregion = ${REGION}\n`).join("\n");
+}
+
+const FORBIDDEN_KEY = /^(aws_access_key_id|aws_secret_access_key|aws_session_token|credential_process|credential_source|web_identity_token_file|sso_[a-z_]*|endpoint_url|services|ca_bundle|mfa_serial)$/;
+
+// Whitelist parse: only the two D5 sections, each with exactly role_arn,
+// source_profile and region at their generated values. Anything else (a
+// credential key, credential_process, an sso-session/services/default or any
+// other section, an endpoint) is named in the problem list.
+export function validateD5Config(text) {
+  const problems = [];
+  const want = new Map(D5_PROFILES.map((p) => [p.name, { role_arn: p.roleArn, source_profile: p.source, region: REGION }]));
+  const seen = new Map();
+  let section = null;
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const s = /^\[([^\]]+)\]$/.exec(line);
+    if (s) {
+      const m = /^profile (cts-d5-tester|cts-agent-invoker)$/.exec(s[1].trim());
+      if (!m) problems.push(`forbidden section [${s[1]}]`);
+      else if (seen.has(m[1])) problems.push(`duplicate section [${s[1]}]`);
+      section = m ? m[1] : "?";
+      if (m) seen.set(m[1], {});
+      continue;
+    }
+    const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.*)$/.exec(line);
+    if (!kv) {
+      problems.push(`unparsable line [${line.slice(0, 40)}]`);
+      continue;
+    }
+    const key = kv[1].toLowerCase();
+    if (FORBIDDEN_KEY.test(key)) problems.push(`forbidden key ${key}`);
+    else if (section === null || section === "?") problems.push(`key ${key} outside a D5 profile`);
+    else {
+      const w = want.get(section);
+      if (!(key in w)) problems.push(`unexpected key ${key} in ${section}`);
+      else if (kv[2].trim() !== w[key]) problems.push(`${section} ${key} is [${kv[2].trim().slice(0, 80)}], expected ${w[key]}`);
+      else if (key in seen.get(section)) problems.push(`duplicate key ${key} in ${section}`);
+      else seen.get(section)[key] = true;
+    }
+  }
+  for (const [name, keys] of want) {
+    const got = seen.get(name);
+    if (!got) problems.push(`profile ${name} missing`);
+    else for (const k of Object.keys(keys)) if (!got[k]) problems.push(`profile ${name} has no ${k}`);
+  }
+  return problems;
+}
+
+function inside(child, parent) {
+  const c = resolve(child);
+  const p = resolve(parent);
+  return c === p || c.startsWith(p + sep);
+}
+
+export function checkD5ConfigFile(cfg) {
+  if (!existsSync(cfg)) return [`${cfg} does not exist`];
+  const problems = validateD5Config(readFileSync(cfg, "utf8"));
+  const mode = statSync(cfg).mode & 0o777;
+  if (mode !== 0o600) problems.push(`${cfg} mode is ${mode.toString(8)}, expected 600`);
+  return problems;
+}
+
+export function writeD5Config(cfg, evidenceDir) {
+  if (!cfg || !evidenceDir) return { problems: ["usage: awsconfig <cfg> <evidenceDir>"] };
+  if (inside(cfg, evidenceDir)) return { problems: [`${cfg} is inside the evidence folder ${evidenceDir}`] };
+  if (!existsSync(evidenceDir)) return { problems: [`evidence folder ${evidenceDir} does not exist (run D5.1)`] };
+  if (existsSync(cfg)) return { problems: [`${cfg} exists from an earlier run; run D5.15 first`] };
+  mkdirSync(dirname(cfg), { recursive: true, mode: 0o700 });
+  chmodSync(dirname(cfg), 0o700);
+  writeFileSync(cfg, d5ConfigText(), { mode: 0o600, flag: "wx" });
+  chmodSync(cfg, 0o600);
+  const problems = checkD5ConfigFile(cfg);
+  if (problems.length) return { problems };
+  writeFileSync(join(evidenceDir, "d5-profiles.txt"), D5_PROFILES.map((p) => `${p.name} ${p.roleArn}`).join("\n") + "\n");
+  return { problems, summary: `generated ${cfg} (mode 0600, profiles ${D5_PROFILES.map((p) => p.name).join(", ")}); evidence keeps only d5-profiles.txt` };
+}
+
+// Any evidence file that is an AWS config or carries config/credential syntax.
+const CONFIG_MARKERS = /^\s*\[(?:default|profile [^\]]+|sso-session [^\]]+|services [^\]]+)\]\s*$|^\s*(?:aws_access_key_id|aws_secret_access_key|aws_session_token|credential_process|sso_start_url|sso_session|source_profile)\s*=/m;
+export function evidenceConfigLeaks(evidenceDir) {
+  const leaks = [];
+  if (!existsSync(evidenceDir)) return leaks;
+  for (const rel of readdirSync(evidenceDir, { recursive: true })) {
+    const f = join(evidenceDir, String(rel));
+    if (!statSync(f).isFile()) continue;
+    if (/^(aws-config|config|credentials)$/.test(basename(f)) || CONFIG_MARKERS.test(readFileSync(f, "utf8"))) leaks.push(String(rel));
+  }
+  return leaks;
+}
+
+export function cleanupCheck(cfg, evidenceDir) {
+  if (!cfg || !evidenceDir) return ["usage: cleanup <cfg> <evidenceDir>"];
+  const problems = [];
+  if (existsSync(cfg)) problems.push(`D5 config ${cfg} still exists`);
+  const leaks = evidenceConfigLeaks(evidenceDir);
+  if (leaks.length) problems.push(`evidence holds AWS config content: ${leaks.join(",")}`);
+  return problems;
 }
 
 // Gate 0 (AMPLIFY-WIRING-TODO.md, and the last step of D6a): no D5 receipt is
