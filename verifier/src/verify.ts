@@ -269,6 +269,19 @@ function correctionFamily(s: Slots): string {
   if (s.relation === "STATUS" && selfAuthority(s).split(",").includes("FREE")) return "PRICE";
   return s.relation;
 }
+// REDTEAM39: the exclusive value a fact asserts within a correction family that
+// spans more than one relation, so two cross-relation members (matchClaim
+// famConflicts) conflict exactly when these disagree. The only such family is
+// PRICE: STATUS FREE asserts "free" unless negated, and any stated PRICE (or a
+// negated free, "not free") asserts "priced". So "Entry is free" conflicts with
+// "Entry costs EUR 20", but "Entry is not free" agrees with it.
+// shortcut: PRICE is the only multi-relation family the table above defines; a
+// future multi-relation family must extend this, else its cross-relation
+// members would not conflict.
+function familyValue(s: Slots): string {
+  if (s.relation === "STATUS" && selfAuthority(s).split(",").includes("FREE")) return s.negation ? "priced" : "free";
+  return "priced";
+}
 // The only documented equivalence beyond diffSlots' own (duration base unit,
 // tense folding): a correction-marker word kept as residue ("now",
 // "previously") is the lifecycle signal itself, not part of the value.
@@ -364,6 +377,20 @@ function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean, isDisju
   // A disjunction alternative ("Hall A or Hall B") is not a conflicting assertion,
   // so a dependent source fact never counts as a conflict (REDTEAM C04).
   const conflicts = K.filter((f) => !f.dependent && conflictsWith(d, f));
+  // REDTEAM39: two members of the same correction family with DIFFERENT relation
+  // ids assert exclusive values of one fact (price vs free), so they conflict
+  // when those values disagree, even with no correction marker. slotsConflict
+  // never sees this because it compares only same-relation facts (and K is
+  // same-relation too). This reads the one existing correctionFamily table, so
+  // it covers every family that table joins; today only PRICE joins the PRICE
+  // relation and STATUS FREE, and every other relation is its own family, so
+  // unrelated facts (venue, start time) are untouched. familyValue decides
+  // agreement so a negated free ("not free") still agrees with a stated price.
+  // Same subject, event and context required, both directions.
+  const famConflicts = usable.filter((f) => !f.dependent && d.relation !== f.slots.relation
+    && correctionFamily(d) === correctionFamily(f.slots)
+    && subjectMatch(d, f.slots) && setEq(d.context, f.slots.context)
+    && familyValue(d) !== familyValue(f.slots));
 
   if (matches.length >= 1) {
     const matched = matches[0];
@@ -390,6 +417,7 @@ function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean, isDisju
       if (restrictive) return { verdict: "HOLD", reason: "conflict", nearest: matched.sourceId };
     }
     if (conflicts.length > 0) return { verdict: "HOLD", reason: "conflict", nearest: conflicts[0].sourceId };
+    if (famConflicts.length > 0) return { verdict: "HOLD", reason: "conflict", nearest: famConflicts[0].sourceId };
     return { verdict: "CLEAR" };
   }
 
