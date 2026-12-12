@@ -1,0 +1,26 @@
+{
+  "inlinePayload": [
+    {
+      "name": "get_verification",
+      "description": "Return the CLEAR or HOLD verdict for a ClearToSay receipt id. Returns CLEAR only for a receipt that exists, is unexpired and is unused. The gateway records this response so the publish policy can require a CLEAR for the same receipt id earlier in the session.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "receiptId": {
+            "type": "string",
+            "description": "The opaque 256-bit receipt id issued on CLEAR. The policy only compares it for equality; it is never a hash of the text."
+          }
+        },
+        "required": ["receiptId"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "receiptId": { "type": "string" },
+          "verdict": { "type": "string", "description": "CLEAR or HOLD" }
+        },
+        "required": ["receiptId", "verdict"]
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "inlinePayload": [
+    {
+      "name": "publish_post",
+      "description": "Publish the exact CLEAR text to the receipt's channel. Refuses unless a valid, unused, unexpired receipt exists for receiptId and SHA-256(text) equals the hash stored with that receipt. Marks the receipt used atomically before it delivers, so a receipt is single use.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "receiptId": { "type": "string", "description": "The receipt id that a CLEAR get_verification returned in this session." },
+          "text": { "type": "string", "description": "The exact post text to publish. Re-hashed and bound to the receipt." },
+          "channel": { "type": "string", "description": "The destination channel (the owner-set webhook URL on the allow-list)." }
+        },
+        "required": ["receiptId", "text", "channel"]
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokeToolLambdas",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": [
+        "arn:aws:lambda:ap-southeast-2:<ACCOUNT_ID>:function:cts-verify",
+        "arn:aws:lambda:ap-southeast-2:<ACCOUNT_ID>:function:cts-publish"
+      ]
+    },
+    {
+      "Sid": "TemporalPolicyWorkloadAccessToken",
+      "Effect": "Allow",
+      "Action": "bedrock-agentcore:GetWorkloadAccessToken",
+      "Resource": [
+        "arn:aws:bedrock-agentcore:ap-southeast-2:<ACCOUNT_ID>:workload-identity-directory/default",
+        "arn:aws:bedrock-agentcore:ap-southeast-2:<ACCOUNT_ID>:workload-identity-directory/default/workload-identity/*"
+      ]
+    }
+  ]
+}

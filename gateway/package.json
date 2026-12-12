@@ -1,0 +1,18 @@
+{
+  "name": "cleartosay-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ClearToSay publish gateway prep: CLEAR-receipt store, verify/publish tools, webhook receiver, AgentCore Gateway definition and Cedar/Dogwood policy. Local tests run under node --test with mocks; no AWS and no network at test time.",
+  "license": "Apache-2.0",
+  "author": "S Logesh",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.600.0"
+  }
+}
