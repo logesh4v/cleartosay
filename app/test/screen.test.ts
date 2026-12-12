@@ -23,6 +23,10 @@ test("CLEAR screen lists each fact and the approved source lines", async () => {
   assert.equal(screen.facts[0].text, "Hall B has 80 seats");
   assert.equal(screen.facts[0].slots.subject, "Hall B");
   assert.ok(screen.sources.some((s) => s.text === "Hall B has 80 seats."));
+  // Each CLEAR fact is paired with the exact source line it matched
+  // (verifier matchedFactId), not just the event's source list.
+  assert.equal(screen.facts[0].sourceId, "venue-email-2-feb");
+  assert.equal(screen.facts[0].sourceLine, "Hall B has 80 seats.");
 });
 
 test("HOLD screen shows the mismatch, the source line and a fix hint", async () => {

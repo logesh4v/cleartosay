@@ -96,13 +96,13 @@ async function onCheck(): Promise<void> {
 
 function renderResult(screen: ScreenModel): void {
   if (screen.verdict === "CLEAR") {
-    const facts = screen.facts.map((f) => `<tr><td>${esc(f.text)}</td><td><code>${esc(JSON.stringify(f.slots))}</code></td></tr>`).join("");
+    const facts = screen.facts.map((f) => `<tr><td>${esc(f.text)}</td><td>${f.sourceLine ? `${esc(f.sourceLine)}${f.sourceId ? ` <span class="muted">(${esc(f.sourceId)})</span>` : ""}` : "<span class='muted'>see sources below</span>"}</td><td><code>${esc(JSON.stringify(f.slots))}</code></td></tr>`).join("");
     const sources = screen.sources.map((s) => `<tr><td>${esc(s.sourceId)}</td><td>${esc(s.text)}</td></tr>`).join("");
     const framing = screen.framing.length ? `<p class="muted">Not checked as facts: ${screen.framing.map(esc).join(" / ")}</p>` : "";
     el("result").innerHTML = `
       <p><span class="verdict CLEAR">CLEAR</span> every fact matched an approved source.</p>
-      <h3 style="font-size:13px">Facts in this draft</h3>
-      <table><tr><th>fact</th><th>typed slots</th></tr>${facts}</table>
+      <h3 style="font-size:13px">Each fact beside the exact source it matched</h3>
+      <table><tr><th>fact</th><th>matched source line</th><th>typed slots</th></tr>${facts}</table>
       <h3 style="font-size:13px">Approved sources for this event</h3>
       <table><tr><th>id</th><th>source line</th></tr>${sources}</table>
       ${framing}

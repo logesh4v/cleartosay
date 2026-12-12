@@ -124,6 +124,11 @@ export interface ClaimResult {
   reason?: string; // HOLD reason code
   differingSlots?: string[];
   nearestFactId?: string;
+  // The source id of the fact a CLEAR fact-clause matched exactly. Additive and
+  // display-only: set only on a CLEAR match, never read by matching/conflict/
+  // supersession, and absent on HOLD. Lets the CLEAR screen pair each fact with
+  // the exact approved source line (HOLD already has nearestFactId).
+  matchedFactId?: string;
 }
 
 export interface VerifyResult {

@@ -22,6 +22,8 @@ export interface FactRow {
   clauseId: string;
   text: string; // the draft clause, quoted
   slots: SlotView;
+  sourceId?: string; // the approved source this fact matched exactly (CLEAR)
+  sourceLine?: string; // that source's text, quoted beside the fact
 }
 
 export interface SourceLine {
@@ -138,7 +140,16 @@ export function buildScreen(check: CheckResult): ScreenModel {
   if (result.verdict === "CLEAR") {
     const facts: FactRow[] = result.claims
       .filter((c) => c.kind === "fact")
-      .map((c) => ({ clauseId: c.clauseId, text: c.text, slots: slotView(c.slots) }));
+      .map((c) => ({
+        clauseId: c.clauseId,
+        text: c.text,
+        slots: slotView(c.slots),
+        // Pair each CLEAR fact with the exact source line it matched, from the
+        // verifier's additive matchedFactId. Absent only if an older verifier
+        // core returned no match id; the source list below is the fallback.
+        sourceId: c.matchedFactId,
+        sourceLine: c.matchedFactId ? check.sourceText[c.matchedFactId] : undefined,
+      }));
     const sources: SourceLine[] = Object.entries(check.sourceText).map(([sourceId, text]) => ({ sourceId, text }));
     return { verdict: "CLEAR", facts, framing, sources };
   }

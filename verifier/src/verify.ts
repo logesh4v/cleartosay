@@ -360,7 +360,7 @@ function undeclaredAliasCase(d: Slots, usable: SourceFact[]): { alias: string; s
   return null;
 }
 
-function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean, isDisjunct = false): { verdict: "CLEAR" | "HOLD"; reason?: string; differing?: string[]; nearest?: string } {
+function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean, isDisjunct = false): { verdict: "CLEAR" | "HOLD"; reason?: string; differing?: string[]; nearest?: string; matched?: string } {
   // a cancelled event blocks any scheduled (date/venue/time) claim about it
   if (scheduled(d.relation)) {
     const cancels = facts.filter((f) => !f.retired && isCancellation(f.slots) && subjectMatch(d, f.slots));
@@ -418,7 +418,8 @@ function matchClaim(d: Slots, facts: SourceFact[], isDependent: boolean, isDisju
     }
     if (conflicts.length > 0) return { verdict: "HOLD", reason: "conflict", nearest: conflicts[0].sourceId };
     if (famConflicts.length > 0) return { verdict: "HOLD", reason: "conflict", nearest: famConflicts[0].sourceId };
-    return { verdict: "CLEAR" };
+    // CLEAR: carry the matched source id for display only (additive, verdict unchanged).
+    return { verdict: "CLEAR", matched: matched.sourceId };
   }
 
   // no full match: nearest by fewest differing slots
@@ -638,10 +639,14 @@ export function verify(input: CheckInput, extractor: Extractor): VerifyResult {
       ? { verdict: "HOLD" as const, reason: "tainted source", differing: undefined, nearest: undefined }
       : matched;
     const ok = m.verdict === "CLEAR";
-    claims.push({
+    const claim: ClaimResult = {
       clauseId: t.clauseId, text: t.text, kind: "fact", ok, frame: undefined,
       slots: t.slots, verdict: m.verdict, reason: m.reason, differingSlots: m.differing, nearestFactId: m.nearest,
-    });
+    };
+    // Additive: only on a CLEAR match. Added conditionally so a HOLD claim's key
+    // set is byte-identical to before (keeps the known failing set unchanged).
+    if ("matched" in m && m.matched !== undefined) claim.matchedFactId = m.matched;
+    claims.push(claim);
     if (!ok && !holdReason) { holdReason = m.reason; holdDiff = m.differing; holdNearest = m.nearest; }
   }
 

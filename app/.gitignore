@@ -1,3 +1,12 @@
 node_modules/
 web/dist/
 build/
+
+# Amplify Gen 2 generated and secret files - never commit (aws-amplify skill,
+# Security Considerations / Backend rule 5: secrets stay out of code and
+# committed files; amplify_outputs*.json and .amplify/ are regenerated per env).
+.env
+.env.*
+.secrets/
+amplify_outputs*.json
+.amplify/
