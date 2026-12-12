@@ -87,6 +87,10 @@ export interface Slots {
   // REDTEAM29: subject-verb agreement of the finite verb ("=sg", "?pl",
   // "!is"; pipeline.ts finiteAgreement). Only ever narrows a match.
   finite?: string;
+  // REDTEAM30: the typed verb group (pipeline.ts verbGroup): perfect,
+  // progressive, arrangement (BE_TO, HAVE_TO) and, for an unknown-number
+  // subject, the exact written finite form. Absent = simple. Compared exactly.
+  verbGroup?: string;
 }
 
 export interface SourceFact {

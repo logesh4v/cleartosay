@@ -156,7 +156,24 @@ function diffSlots(d: Slots, f: Slots): string[] {
   if ((d.modality ?? "REALIS") !== (f.modality ?? "REALIS")) diffs.push("modality");
   if (JSON.stringify(d.residue ?? []) !== JSON.stringify(f.residue ?? [])) diffs.push("residue");
   if (finiteDiffers(d.finite, f.finite)) diffs.push("finite");
+  if (verbGroupDiffers(d, f)) diffs.push("verb group");
   return diffs;
+}
+
+// REDTEAM30: the typed verb group (pipeline.ts verbGroup). Its structural
+// fields (perfect, progressive, arrangement) must be identical on both sides.
+// Its written finite form ("w:has") is compared when the draft subject's
+// number is unknown (finite "?..."): then the source must carry the same
+// written word, not only the same number marking. A draft with no finite
+// verb ("Hall C (100 seats)") commits to no form.
+function verbGroupDiffers(d: Slots, f: Slots): boolean {
+  const split = (s: Slots) => {
+    const parts = (s.verbGroup ?? "").split("|").filter(Boolean);
+    return { shape: parts.filter((p) => !p.startsWith("w:")).join("|"), word: parts.find((p) => p.startsWith("w:")) };
+  };
+  const a = split(d), b = split(f);
+  if (a.shape !== b.shape) return true;
+  return !!d.finite?.startsWith("?") && a.word !== undefined && a.word !== b.word;
 }
 
 // REDTEAM29: the finite-verb agreement slot (pipeline.ts finiteAgreement).
