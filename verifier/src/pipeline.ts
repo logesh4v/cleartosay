@@ -240,6 +240,14 @@ export function entityIdentity(surface: string, policy: Policy): EntityIdentity 
   const words = surface.trim().split(/\s+/).filter(Boolean);
   if (words.length && ROLE_DETERMINERS.has(words[0].toLowerCase())) words[0] = words[0].toLowerCase();
   const folded = words.join(" ");
+  // REDTEAM35 cause 1: a determiner-led surface that is itself a configured
+  // alias keeps its complete form. The determiner is part of which alias the
+  // admin declared ("the north desk" => north-the, "our north desk" =>
+  // north-our), so the full form is resolved as that alias here and never
+  // stripped and looked up again as the bare name.
+  if (words.length > 1 && ROLE_DETERMINERS.has(words[0]) && Object.hasOwn(policy.aliases, folded.toLowerCase())) {
+    return aliasIdentity(folded.toLowerCase(), folded, folded, policy);
+  }
   if (words.length > 1 && ROLE_DETERMINERS.has(words[0])) words.shift();
   const surfaceId = words.join(" ");
   return aliasIdentity(surfaceId.toLowerCase(), surfaceId, folded, policy);
@@ -1620,6 +1628,12 @@ function declaredProperForm(lookup: string, policy: Policy): string | undefined 
   const f = Object.hasOwn(policy.properForms ?? {}, lookup) ? policy.properForms![lookup] : undefined;
   return typeof f === "string" ? f : undefined;
 }
+// REDTEAM35 cause 2: a configured alias is a proper name unless the policy
+// declares it common. This holds whether or not it has a properForms row, so a
+// proper-by-default alias with no declared form is still guarded.
+function isProperAlias(lookup: string, policy: Policy): boolean {
+  return Object.hasOwn(policy.aliases, lookup) && !(policy.caseInsensitive?.includes(lookup) ?? false);
+}
 function properDeterminer(text: string, list: readonly NamedSpan[], toks: Tok[], policy: Policy): string | null {
   for (const n of list) {
     if (!ENTITY_ROLES.has(n.role)) continue;
@@ -1644,9 +1658,18 @@ function properDeterminer(text: string, list: readonly NamedSpan[], toks: Tok[],
       continue;
     }
     // proper when the noun itself, or any determiner-led form of it, is a
-    // declared proper alias ("Our North Desk" when only "the north desk" is)
-    const proper = declaredProperForm(low, policy) !== undefined
-      || [...ENTITY_DETERMINER_WORDS].some((w) => declaredProperForm(`${w} ${low}`, policy) !== undefined);
+    // declared proper alias ("Our North Desk" when only "the north desk" is).
+    // REDTEAM35 cause 2: in a policy that uses the proper-form regime (any
+    // Policy.properForms declared), a configured non-common alias with NO
+    // properForms row is still a proper name whose determiner-led forms are
+    // unapproved, so "The Hall C"/"Our Hall C" HOLD; a missing row is never an
+    // exemption. A policy with no properForms regime at all keeps the
+    // determiner as strippable grammar (unchanged round-34 behaviour).
+    const formRegime = policy.properForms !== undefined;
+    const isProper = (name: string) =>
+      declaredProperForm(name, policy) !== undefined || (formRegime && isProperAlias(name, policy));
+    const proper = isProper(low)
+      || [...ENTITY_DETERMINER_WORDS].some((w) => isProper(`${w} ${low}`));
     if (!proper) continue;
     const whole = declaredProperForm(`${det} ${low}`, policy);
     if (whole !== undefined && whole.split(/\s+/)[0].toLowerCase() === det) continue;
@@ -2662,6 +2685,14 @@ export function typeClause(c: ExtractedClause, eventId: string, policy: Policy):
     if (!sp) return null;
     const nr = nounRole(text, sp, toks);
     if (nr.detRange) covered.push(nr.detRange);
+    // REDTEAM35 cause 1: when the whole role span is itself a configured alias,
+    // the identity noun is the complete form (determiner included), so a
+    // determiner-led declared alias keeps its own canonical id in object and
+    // recipient roles ("The North Desk" => north-the, "Our North Desk" =>
+    // north-our) instead of collapsing to the bare name. The quantifier
+    // (nr.det) is unchanged, so quant comparison is untouched.
+    const full = text.slice(sp.start, sp.end).trim();
+    if (full && !nr.detRange && Object.hasOwn(policy.aliases, full.toLowerCase())) return { ...nr, noun: full };
     return nr;
   };
   const subjNoun = nounOf("subject");
