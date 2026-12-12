@@ -20,5 +20,8 @@ const shared = {
 
 await build({ ...shared, entryPoints: { handlers: "src/handlers.ts" }, outdir: "dist", outExtension: { ".js": ".mjs" } });
 await build({ ...shared, entryPoints: { receiver: "src/receiver.ts" }, outdir: "dist", outExtension: { ".js": ".mjs" } });
+// R3-B3: the D5 harness is its own bundle for the disposable cts-check-d5
+// function; handlers.mjs (production) never contains fixture code.
+await build({ ...shared, entryPoints: { checkd5: "src/handlersD5.ts" }, outdir: "dist", outExtension: { ".js": ".mjs" } });
 
-console.log("built dist/handlers.mjs and dist/receiver.mjs");
+console.log("built dist/handlers.mjs, dist/receiver.mjs and dist/checkd5.mjs");

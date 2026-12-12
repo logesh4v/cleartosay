@@ -15,7 +15,7 @@ const RECEIVER_BASE = process.env.CTS_D5_RECEIVER_BASE ?? "https://cts-d5-receiv
 export class FixtureSourceStore implements SourceStore {
   private readonly fx: D5Fixture;
   private readonly base: string;
-  constructor(path?: string, receiverBase?: string) {
+  constructor(path: string | undefined, receiverBase?: string) {
     this.fx = loadD5Fixture(path);
     this.base = receiverBase ?? RECEIVER_BASE;
   }

@@ -1,9 +1,11 @@
-// Lambda entrypoints for the three ClearToSay functions.
+// Lambda entrypoints for the three production ClearToSay functions.
 //
-//  - cts-check  (checkHandler):  the ONLY receipt writer. Invoked directly by
-//    the app with { draft }; loads the server-tenant's sources, runs the
-//    verifier, mints a receipt on CLEAR. Its role alone holds dynamodb:PutItem
-//    (B1). It is NOT a gateway target.
+//  - cts-check  (checkHandler):  the application's receipt writer. Invoked
+//    directly by the app with { draft }; loads the server-tenant's sources,
+//    runs the verifier, mints a receipt on CLEAR. Among the prepared workload
+//    roles only cts-check-role (and, during D5 only, the disposable
+//    cts-check-d5-role) holds dynamodb:PutItem (B1, R3-m1). It is NOT a gateway
+//    target. The D5 harness entrypoint is handlersD5.ts, a separate bundle.
 //  - cts-verify (verifyHandler): gateway tool get_verification.
 //  - cts-publish(publishHandler): gateway tool publish_post.
 //
@@ -28,8 +30,6 @@ import { makeHttpsDeliver } from "./webhookClient.ts";
 import { parseCheckEvent, parseVerifyEvent, parsePublishEvent } from "./events.ts";
 import { NovaExtractor } from "./novaExtractor.ts";
 import { PostgresSourceStore } from "./postgresSourceStore.ts";
-import { FixtureSourceStore } from "./fixtureSourceStore.ts";
-import { FixtureExtractor } from "./fixtureExtractor.ts";
 
 const REGION = process.env.CTS_REGION ?? "ap-southeast-2";
 const TABLE = process.env.CTS_RECEIPTS_TABLE ?? "cts-receipts";
@@ -41,35 +41,47 @@ function nowSec(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-// cts-check: runs the real verifier over server-loaded sources and, on CLEAR,
-// writes the one receipt. CTS_SOURCE_MODE picks the sources + markings boundary:
-//   "fixture"  -> the D5 harness (bundled read-only two-team JSON; NOT the
-//                 product) so the deny-test can create genuine CLEAR receipts.
-//   otherwise  -> production: PostgresSourceStore + NovaExtractor. Postgres is
-//                 the Amplify-step seam and still throws until built; NovaExtractor
-//                 is the live Bedrock Nova 2 Lite call.
-const MODE = process.env.CTS_SOURCE_MODE ?? "production";
-let sourceStore: SourceStore;
-let extractor: Extractor | AsyncExtractorSource;
-if (MODE === "fixture") {
-  const fx = new FixtureSourceStore(process.env.CTS_D5_FIXTURE);
-  sourceStore = fx;
-  extractor = new FixtureExtractor(fx);
-} else {
-  sourceStore = new PostgresSourceStore();
-  extractor = new NovaExtractor({ region: REGION });
+// cts-check (production): PostgresSourceStore + NovaExtractor, and nothing
+// else. Postgres is the Amplify-step seam and still throws until built (so the
+// production function HOLDs/errors, never CLEARs, until then); NovaExtractor is
+// the live Bedrock Nova 2 Lite call.
+//
+// R3-B3: production has NO fixture mode. The D5 harness is a separate bundle
+// (handlersD5.ts -> dist/checkd5.mjs) deployed as a separate disposable
+// function cts-check-d5 with its own role; this bundle does not import any
+// fixture code. If any D5 setting is present in this function's environment it
+// is a misconfiguration (someone tried to turn production into the harness), so
+// module init throws and the function cannot mint anything.
+const D5_SETTINGS = ["CTS_SOURCE_MODE", "CTS_D5_FIXTURE", "CTS_D5_RECEIVER_BASE"] as const;
+for (const name of D5_SETTINGS) {
+  if (process.env[name] !== undefined) {
+    throw new Error(`cts-check production refuses to start: ${name} is set (D5 harness settings belong only to cts-check-d5)`);
+  }
 }
+const sourceStore: SourceStore = new PostgresSourceStore();
+const extractor: Extractor | AsyncExtractorSource = new NovaExtractor({ region: REGION });
 
 export async function checkHandler(event: unknown): Promise<unknown> {
   const { draft } = parseCheckEvent(event);
-  return checkDraft({ draft }, { sourceStore, extractor, receiptStore: store, team: TEAM, now: nowSec });
+  const out = await checkDraft({ draft }, { sourceStore, extractor, receiptStore: store, team: TEAM, now: nowSec });
+  logOutcome("check", out.receiptId, out.verdict, out.reason);
+  return out;
+}
+
+// One JSON line per call so D5 evidence can be found by receipt id in
+// CloudWatch Logs (R3-M3). Lambda prefixes each line with its request id. Only
+// ids and outcome are logged: never the draft text, sources or headers.
+function logOutcome(event: string, receiptId: string | undefined, outcome: string, reason?: string): void {
+  console.log(JSON.stringify({ event, receiptId: receiptId ?? null, outcome, reason: reason ?? null }));
 }
 
 // cts-verify: returns { receiptId, verdict, reason? }. verdict is the literal
 // the temporal policy correlates on (output.verdict == "CLEAR").
 export async function verifyHandler(event: unknown): Promise<unknown> {
   const { receiptId } = parseVerifyEvent(event);
-  return getVerification({ receiptId }, store, nowSec(), TEAM);
+  const out = await getVerification({ receiptId }, store, nowSec(), TEAM);
+  logOutcome("verify", receiptId, out.verdict, out.reason);
+  return out;
 }
 
 // cts-publish: the webhook host allow-list comes from an admin-set env value.
@@ -78,5 +90,7 @@ const deliver = makeHttpsDeliver({ allowlist, region: REGION });
 
 export async function publishHandler(event: unknown): Promise<unknown> {
   const { receiptId, text } = parsePublishEvent(event);
-  return publishPost({ receiptId, text }, { store, deliver, expectedTeam: TEAM, now: nowSec });
+  const out = await publishPost({ receiptId, text }, { store, deliver, expectedTeam: TEAM, now: nowSec });
+  logOutcome("publish", receiptId, out.published ? (out.delivered ? "delivered" : "published_not_delivered") : "refused", out.reason);
+  return out;
 }

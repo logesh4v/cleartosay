@@ -8,8 +8,11 @@
 // a verdict, a hash, markings, a team or a channel in as trusted input: the
 // verdict comes from the verifier over server-loaded sources, the hash is the
 // verifier's own draftHash, and the team/channel come from the SourceStore.
-// Only cts-check's execution role holds dynamodb:PutItem, so this function is
-// the sole receipt-minting path.
+// Among the prepared workload roles only cts-check-role (and the disposable
+// cts-check-d5-role during D5) holds dynamodb:PutItem, so this function is the
+// only application code path that mints a receipt. Account administrators can
+// also write the table or change IAM; they are trusted and outside the
+// application threat model (R3-m1).
 
 import { verify } from "../../verifier/src/verify.ts";
 import { issueReceipt } from "../../verifier/src/receipt.ts";
@@ -35,7 +38,7 @@ export interface AsyncExtractorSource {
 export interface CheckDeps {
   sourceStore: SourceStore;
   extractor: Extractor | AsyncExtractorSource; // the Nova boundary
-  receiptStore: ReceiptStore; // only cts-check's role can PutItem here
+  receiptStore: ReceiptStore; // among workload roles only cts-check(-d5)-role can PutItem here
   team: string; // the server-configured tenant (CTS_TEAM); never a caller input
   now?: () => number; // epoch seconds, injectable for tests
 }

@@ -4,11 +4,12 @@
 // Nova markings for the D5 drafts and sources. It is a DENY-TEST HARNESS, not the
 // product: production loads sources from Amplify Postgres (postgresSourceStore.ts)
 // and markings from live Nova (novaExtractor.ts). The harness exists only so the
-// D5 deny-test can create GENUINE CLEAR receipts: cts-check still runs the real
-// verify() over these sources and stays the only receipt writer.
+// D5 deny-test can create GENUINE CLEAR receipts: cts-check-d5 (handlersD5.ts) runs the real
+// verify() over these sources through the same checkDraft path. Production
+// cts-check (handlers.ts) never imports this file.
 
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { isAbsolute } from "node:path";
 import type { Extraction } from "../../verifier/src/extractor.ts";
 import type { SourceInput } from "../../verifier/src/verify.ts";
 import type { Policy } from "../../verifier/src/pipeline.ts";
@@ -31,12 +32,15 @@ export interface D5Fixture {
   extractions: Record<string, Extraction>;
 }
 
-function defaultPath(): string {
-  return fileURLToPath(new URL("../fixtures/d5-fixture.json", import.meta.url));
-}
-
-export function loadD5Fixture(path?: string): D5Fixture {
-  const raw = readFileSync(path && path.length > 0 ? path : defaultPath(), "utf8");
+// R3-B1: the fixture path is ALWAYS explicit (CTS_D5_FIXTURE in the Lambda,
+// /var/task/d5-fixture.json). There is no default or import.meta.url fallback:
+// in the bundled zip such a fallback resolved outside /var/task and broke init.
+// A missing or relative path is a configuration error and throws (fail closed).
+export function loadD5Fixture(path: string | undefined): D5Fixture {
+  if (typeof path !== "string" || !isAbsolute(path)) {
+    throw new Error("d5-fixture: CTS_D5_FIXTURE must be an absolute path to the bundled fixture");
+  }
+  const raw = readFileSync(path, "utf8");
   const parsed = JSON.parse(raw) as D5Fixture;
   if (!parsed || typeof parsed.teams !== "object" || typeof parsed.extractions !== "object") {
     throw new Error("d5-fixture.json: missing teams or extractions");

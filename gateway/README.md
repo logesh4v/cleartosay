@@ -15,9 +15,12 @@ here is deployed. All of it is in Sydney (`ap-southeast-2`), matching
    verifier (`../verifier`), and **only on CLEAR** mints one random 256-bit
    receipt id (never a hash of the text) bound to the exact text's SHA-256, the
    team, the channel, an expiry and `used=false`, and writes it to DynamoDB. No
-   caller passes a verdict, hash, team or channel in as trusted input, and
-   **only cts-check's role holds `dynamodb:PutItem`** - it is the sole
-   receipt-minting path (`src/checkTool.ts`, `../verifier/src/receipt.ts`).
+   caller passes a verdict, hash, team or channel in as trusted input. Among
+   the workload roles this build prepares, **only `cts-check-role` holds
+   `dynamodb:PutItem`** (plus the disposable `cts-check-d5-role` during D5 only),
+   and cts-check is the only application code path that writes a receipt.
+   Account administrators can also write the table or change IAM; they are
+   trusted and outside the application threat model (R3-m1) (`src/checkTool.ts`, `../verifier/src/receipt.ts`).
 2. The agent calls the gateway tool **`get_verification(receiptId)`**, which
    returns `CLEAR` only for a receipt that exists, belongs to this tenant, is
    unexpired and is unused.
@@ -39,7 +42,7 @@ here is deployed. All of it is in Sydney (`ap-southeast-2`), matching
 | Path | What |
 |---|---|
 | `../verifier/src/receipt.ts` | the receipt-issue hook (the one verifier edit) |
-| `src/checkTool.ts` | `checkDraft` - the ONLY receipt writer (cts-check) |
+| `src/checkTool.ts` | `checkDraft` - the application receipt writer (cts-check and cts-check-d5) |
 | `src/sourceStore.ts` | `SourceStore` contract + in-memory fake (tests) |
 | `src/postgresSourceStore.ts` | the real Amplify Postgres source store (named seam, not built yet) |
 | `src/novaExtractor.ts` | the live Nova 2 Lite markings boundary (Bedrock Converse) |
@@ -56,7 +59,10 @@ here is deployed. All of it is in Sydney (`ap-southeast-2`), matching
 | `src/webhookClient.ts` | SSRF-guarded, IP-pinned HTTPS delivery |
 | `src/sigv4.ts` | SigV4 signer for the AWS_IAM receiver (deploy path only) |
 | `src/receiver.ts` | webhook receiver (logs each delivery; refuses malformed) |
-| `src/handlers.ts` | Lambda entrypoints for cts-check, cts-verify, cts-publish |
+| `src/handlers.ts` | production Lambda entrypoints for cts-check, cts-verify, cts-publish (no fixture code; refuses D5 settings) |
+| `src/handlersD5.ts` | entrypoint for the disposable D5 function cts-check-d5 (fixture harness; separate bundle `dist/checkd5.mjs`) |
+| `scripts/d5.mjs` | D5 evidence helper: builds gateway request bodies, checks captured responses and log lines (no AWS calls) |
+| `ctsgateway/` | the AgentCore CLI project (created empty with `agentcore create`; D4 declares the gateway, targets, engine and policy in it) |
 | `build.mjs` | esbuild bundler for the Lambda zips |
 | `gateway/tool-schema-*.json` | AgentCore Lambda-target tool schemas |
 | `gateway/policy.cedar` | the temporal publish-after-CLEAR policy |
@@ -97,5 +103,5 @@ git-ignored; `package-lock.json` is committed and pins every dependency. The
 bundle externalises `@aws-sdk/*`; the nodejs22.x runtime provides them, including
 `@aws-sdk/client-bedrock-runtime`, which `novaExtractor.ts` dynamically imports
 only inside its one Bedrock Converse call (so `node --test` needs nothing
-installed). The generated `.filled` policy copies (OWNER-IAM 16/18) are
+installed). The generated `.filled` policy copies (OWNER-IAM 18/19) are
 git-ignored too.

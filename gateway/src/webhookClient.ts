@@ -104,7 +104,9 @@ export function makeHttpsDeliver(cfg: DeliverConfig) {
     // it is never a model-supplied value.
     const u = assertAllowedUrl(channel, cfg.allowlist);
     const pinned = selectAddress(await resolve(u.hostname));
-    const payload = JSON.stringify({ receiptId, channel: u.hostname, text });
+    // The receiver logs this channel; host + path + query lets D5 case 11 read
+    // which team's bound destination (e.g. "...?team=team-a") was used (R3-M3).
+    const payload = JSON.stringify({ receiptId, channel: u.hostname + u.pathname + u.search, text });
     const { signLambdaUrlPost } = await import("./sigv4.ts");
     const signed = await signLambdaUrlPost(u, payload, cfg.region);
     // Pin the connection to the validated address; keep the real hostname for

@@ -13,15 +13,18 @@ import { getVerification, publishPost } from "../src/tools.ts";
 import { InMemoryReceiptStore } from "../src/receiptStore.ts";
 import { FixtureSourceStore } from "../src/fixtureSourceStore.ts";
 import { FixtureExtractor } from "../src/fixtureExtractor.ts";
+import { fileURLToPath } from "node:url";
 
 const BASE = "https://receiver.example";
 const NOW = 1_000_000;
 const now = () => NOW;
+// R3-B1: the fixture path is always explicit; there is no default.
+const FIXTURE = fileURLToPath(new URL("../fixtures/d5-fixture.json", import.meta.url));
 
 function harness() {
   return {
-    sourceStore: new FixtureSourceStore(undefined, BASE),
-    extractor: new FixtureExtractor(),
+    sourceStore: new FixtureSourceStore(FIXTURE, BASE),
+    extractor: new FixtureExtractor(FIXTURE),
     receiptStore: new InMemoryReceiptStore(),
   };
 }
@@ -98,4 +101,10 @@ test("wrong-channel: a receipt delivers only to its own stored channel, never a 
   assert.equal(p.published, true);
   assert.equal(p.delivered, true);
   assert.ok(seenChannel.endsWith("?team=team-a"), "delivery used team-a's stored channel");
+});
+
+test("R3-B1: the fixture loaders refuse a missing or relative path (no fallback)", () => {
+  assert.throws(() => new FixtureExtractor(undefined), /absolute path/);
+  assert.throws(() => new FixtureSourceStore(undefined, BASE), /absolute path/);
+  assert.throws(() => new FixtureExtractor("fixtures/d5-fixture.json"), /absolute path/);
 });

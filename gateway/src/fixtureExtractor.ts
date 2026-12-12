@@ -16,7 +16,7 @@ function failClosed(text: string): Extraction {
 
 export class FixtureExtractor implements Extractor {
   private readonly byText: Map<string, Extraction>;
-  constructor(path?: string) {
+  constructor(path: string | undefined) {
     this.byText = new Map(Object.entries(loadD5Fixture(path).extractions));
   }
   extractDraft(text: string): Extraction {

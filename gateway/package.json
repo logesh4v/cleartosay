@@ -2,7 +2,7 @@
   "name": "cleartosay-gateway",
   "version": "0.1.0",
   "private": true,
-  "description": "ClearToSay publish gateway: cts-check (the only receipt writer), verify/publish gateway tools, webhook receiver, AgentCore Gateway definition and Cedar/Dogwood policy. Local tests run under node --test with no AWS and no network; the deployed Lambdas are bundled with esbuild.",
+  "description": "ClearToSay publish gateway: cts-check (the application receipt writer; D5 uses a separate disposable cts-check-d5), verify/publish gateway tools, webhook receiver, AgentCore Gateway definition and Cedar/Dogwood policy. Local tests run under node --test with no AWS and no network; the deployed Lambdas are bundled with esbuild.",
   "license": "Apache-2.0",
   "author": "S Logesh",
   "type": "module",
