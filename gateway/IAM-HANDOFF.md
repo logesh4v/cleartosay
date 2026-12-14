@@ -250,6 +250,25 @@ Check:
 aws iam get-role-policy --role-name cts-gateway-role --policy-name cts-gateway-policy --query "PolicyDocument.Statement[].Resource"
 ```
 
+### Step 20 - during D5: add bedrock-agentcore:GetGateway to the invoker
+
+`agentcore gateway invoke --id` resolves the gateway endpoint with a
+`bedrock-agentcore:GetGateway` call made as the caller (`cts-agent-invoker`),
+so the invoker needs that read in addition to `InvokeGateway`, scoped to the
+one gateway ARN (no wildcard). This does not bypass the Cedar CLEAR-before-publish
+gate; the policy engine still governs the tool actions. The replacement policy
+is the filled `iam/cts-agent-invoker-perms-v2.json` (both actions, one ARN).
+
+```
+F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-agent-invoker-perms-v2.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-agent-invoker --policy-name cts-agent-invoker-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+```
+
+Check (prints OK when GetGateway is present):
+
+```
+if aws iam get-role-policy --role-name cts-agent-invoker --policy-name cts-agent-invoker-inline --query "PolicyDocument.Statement[0].Action" --output text | grep -q GetGateway; then echo "OK: cts-agent-invoker has GetGateway + InvokeGateway on the gateway"; else echo "STOP: GetGateway not attached"; fi
+```
+
 ---
 
 ## After the IAM is in place

@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokeClearToSayGateway",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:InvokeGateway",
+        "bedrock-agentcore:GetGateway"
+      ],
+      "Resource": "arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway/ctsgateway-default-cts-gateway-vk0eae1n7x"
+    }
+  ]
+}
