@@ -1,18 +1,7 @@
-// OPTIONAL stricter variant: policy-level single use. Use this INSTEAD OF the
-// cts_publish_after_clear permit in policy.cedar (do not keep both - a looser
-// permit would win). It follows the documented "make each approval good for one
-// use" pattern (example-policies-temporal.html): the `since within` operator
-// holds when the anchor (a CLEAR get_verification) occurred within the window
-// and the left condition (no completed publish_post) has held continuously
-// since. The first publish per CLEAR consumes it.
-//
-// [UNVERIFIED] The documented one-time-use example correlates only
-// `eventResource: resource` on the negated left predicate. Scoping that
-// predicate to a specific receipt with `input.receiptId: context.input.receiptId`
-// (so a publish of receipt A does not block receipt B) is not shown verbatim in
-// the docs. If the engine rejects the input correlation on the negated side,
-// fall back to policy.cedar (formerly within) and rely on the Lambda's atomic
-// DynamoDB conditional write for single use, which is already airtight.
+// OPTIONAL stricter single-use variant of the publish gate. Use INSTEAD OF
+// cts_publish_after_clear in policy.cedar, never alongside it. GATEWAY_ARN is
+// filled at deploy time (OWNER-IAM step 18). Rationale and the [UNVERIFIED]
+// correlation caveat: POLICY-NOTES.md.
 
 @id("cts_get_verification_permit")
 permit (
