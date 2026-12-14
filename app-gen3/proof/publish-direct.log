@@ -1,0 +1,3 @@
+2026-12-14T18:14:25.687Z direct cts-check A "Hall B has 80 seats." {"verdict":"CLEAR","receipt":"e392f4d7..."}
+2026-12-14T18:14:28.616Z direct cts-check A "Hall B has 120 seats." {"verdict":"HOLD","reason":"slot number"}
+2026-12-14T18:14:28.795Z direct cts-check B "Hall B has 80 seats." {"verdict":"HOLD","reason":"unknown_team"}

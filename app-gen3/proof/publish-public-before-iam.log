@@ -1,0 +1,12 @@
+2026-12-14T18:14:31.725Z sign-up attempt (public backend) {"status":400,"body":{"message":"Email and password sign up is not enabled","code":"EMAIL_PASSWORD_SIGN_UP_DISABLED"}}
+2026-12-14T18:14:33.437Z A /api/check "Hall B has 80 seats." {"status":200,"verdict":"CLEAR"}
+2026-12-14T18:14:35.487Z A /api/check "Hall B has 120 seats." {"status":200,"verdict":"HOLD","headline":"slot number","reasons":["slot number"],"differing":[["number"]]}
+2026-12-14T18:14:36.273Z A /api/receipt CLEAR draft {"status":500}
+2026-12-14T18:14:36.468Z A /api/publish same text {"status":400,"error":"receiptId must be a receipt id"}
+2026-12-14T18:14:36.669Z A /api/publish same receipt again {"status":400,"error":"receiptId must be a receipt id"}
+2026-12-14T18:14:36.897Z A /api/receipt HOLD draft {"status":500,"error":"server error"}
+2026-12-14T18:14:37.177Z A /api/receipt CLEAR draft (second) {"status":500}
+2026-12-14T18:14:37.421Z A /api/publish edited text {"status":400,"error":"receiptId must be a receipt id"}
+2026-12-14T18:14:37.684Z B (not a member) /api/receipt {"status":500,"error":"server error"}
+2026-12-14T18:14:37.951Z A /api/publish made-up receipt {"status":500,"error":"server error"}
+2026-12-14T18:14:38.209Z signed-out /api/receipt {"status":401,"error":"sign in first"}

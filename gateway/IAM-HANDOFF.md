@@ -295,7 +295,7 @@ logs and cache, the backend connect, the pinned Nova 2 Lite profile,
 `lambda:InvokeFunction` on `cts-check` only, and `sts:AssumeRole` on
 `cts-agent-invoker` only. It holds no `dynamodb:PutItem` and no
 `bedrock-agentcore:InvokeGateway`. D6a Gate 0 was re-run read-only on
-2026-12-14 at about 00:25 IST and printed PASS. Run step 22, wait about a
+2026-12-14 at about 23:38 IST and printed PASS. Run step 22, wait about a
 minute, then step 23. The agent then switches the environment to this role
 (`aws amplifygen3 env edit`, not IAM) and redeploys.
 
