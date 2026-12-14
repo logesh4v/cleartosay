@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assertAllowedUrl, isBlockedIp, selectAddress, DeliveryError } from "../src/webhookClient.ts";
+import { assertAllowedUrl, isBlockedIp, selectAddress, DeliveryError, makePinnedLookup } from "../src/webhookClient.ts";
 
 const ALLOW = ["hooks.example.org"];
 
@@ -53,4 +53,22 @@ test("selectAddress returns the one pinned address when every resolved address i
   const picked = selectAddress([{ address: "13.54.1.1", family: 4 }, { address: "203.0.113.7", family: 4 }]);
   assert.equal(picked.address, "13.54.1.1");
   assert.equal(picked.family, 4);
+});
+
+// D5 regression: Node 22 connects with autoSelectFamily and calls the custom
+// lookup with { all: true }, expecting an array. The old single-address answer
+// failed every delivery with "Invalid IP address: undefined".
+test("makePinnedLookup answers the { all: true } form with an array of only the pinned address", () => {
+  const lookup = makePinnedLookup({ address: "13.54.1.1", family: 4 });
+  let got: unknown;
+  lookup("hooks.example.org", { all: true }, (_e, a) => { got = a; });
+  assert.deepEqual(got, [{ address: "13.54.1.1", family: 4 }]);
+});
+
+test("makePinnedLookup answers the single form with the pinned address and family", () => {
+  const lookup = makePinnedLookup({ address: "2001:db8::1", family: 6 });
+  let addr: unknown; let fam: unknown;
+  lookup("hooks.example.org", {}, (_e, a, f) => { addr = a; fam = f; });
+  assert.equal(addr, "2001:db8::1");
+  assert.equal(fam, 6);
 });

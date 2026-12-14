@@ -82,6 +82,23 @@ export function selectAddress(addrs: readonly ResolvedAddr[]): ResolvedAddr {
   return addrs[0];
 }
 
+// The https `lookup` that pins the connection to the one validated address.
+// Node 20+ connects with autoSelectFamily, which calls lookup with
+// `{ all: true }` and expects an array; answering the (address, family) form
+// then fails with "Invalid IP address: undefined" (found live at the D5 deploy
+// test). Both forms return only the pinned address.
+export function makePinnedLookup(pinned: ResolvedAddr) {
+  const family = pinned.family === 6 ? 6 : 4;
+  return (
+    _hostname: string,
+    opts: { all?: boolean } | number | undefined,
+    cb: (err: Error | null, address: string | { address: string; family: number }[], family?: number) => void,
+  ) => {
+    if (typeof opts === "object" && opts !== null && opts.all) cb(null, [{ address: pinned.address, family }]);
+    else cb(null, pinned.address, family);
+  };
+}
+
 export interface DeliverConfig {
   allowlist: readonly string[];
   region: string; // receiver Region, for SigV4 (ap-southeast-2)
@@ -111,11 +128,7 @@ export function makeHttpsDeliver(cfg: DeliverConfig) {
     const signed = await signLambdaUrlPost(u, payload, cfg.region);
     // Pin the connection to the validated address; keep the real hostname for
     // SNI and certificate verification.
-    const pinnedLookup = (
-      _hostname: string,
-      _opts: unknown,
-      cb: (err: Error | null, address: string, family: number) => void,
-    ) => cb(null, pinned.address, pinned.family === 6 ? 6 : 4);
+    const pinnedLookup = makePinnedLookup(pinned);
     return await new Promise<Delivery>((resolveP, reject) => {
       const req = request(
         u,

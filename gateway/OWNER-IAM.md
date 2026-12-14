@@ -338,6 +338,13 @@ aws iam get-role --role-name cts-agent-invoker --query Role.AssumeRolePolicyDocu
 
 The trust should allow `arn:aws:iam::633898796092:role/cts-d5-tester` to assume the role, and nothing else.
 
+> IAM propagation note: a freshly created role is not instantly visible to
+> every IAM API, so this `create-role` can fail once with
+> `MalformedPolicyDocument` ("Invalid principal in policy") because the
+> `cts-d5-tester` role from step 14 has not propagated yet. If that happens,
+> wait about 30-60 seconds and re-run step 16 alone; it then succeeds. This is
+> the one place in the runbook that references a role created a step earlier.
+
 ---
 
 **17. Note for Greenlight (build-time only).** When you run Greenlight in Sydney
