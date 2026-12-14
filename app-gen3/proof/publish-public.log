@@ -1,0 +1,12 @@
+2026-12-14T18:21:49.537Z sign-up attempt (public backend) {"status":400,"body":{"message":"Email and password sign up is not enabled","code":"EMAIL_PASSWORD_SIGN_UP_DISABLED"}}
+2026-12-14T18:21:51.555Z A /api/check "Hall B has 80 seats." {"status":200,"verdict":"CLEAR"}
+2026-12-14T18:21:54.005Z A /api/check "Hall B has 120 seats." {"status":200,"verdict":"HOLD","headline":"slot number","reasons":["slot number"],"differing":[["number"]]}
+2026-12-14T18:21:59.415Z A /api/receipt CLEAR draft {"status":200,"verdict":"CLEAR","receipt":"8104507570399ede62dd289f84765bbb0dd1b3063d8eaf81388700f94c55a7a0"}
+2026-12-14T18:22:03.597Z A /api/publish same text {"status":200,"published":true,"delivered":true,"deliveryId":"08665352-1d39-4d3e-be62-864aa9114686","receiptId":"8104507570399ede62dd289f84765bbb0dd1b3063d8eaf81388700f94c55a7a0"}
+2026-12-14T18:22:04.121Z A /api/publish same receipt again {"status":200,"published":false,"receiptId":"8104507570399ede62dd289f84765bbb0dd1b3063d8eaf81388700f94c55a7a0","reason":"already_used","layer":"verify check"}
+2026-12-14T18:22:07.339Z A /api/receipt HOLD draft {"status":200,"verdict":"HOLD","reason":"slot number","layer":"cts-check verifier"}
+2026-12-14T18:22:08.735Z A /api/receipt CLEAR draft (second) {"status":200,"verdict":"CLEAR","receipt":"11365b2f72852c0d9d0d141379374bc05e1246d09c2878a1ecc370e84afbfc1e"}
+2026-12-14T18:22:09.539Z A /api/publish edited text {"status":200,"published":false,"receiptId":"11365b2f72852c0d9d0d141379374bc05e1246d09c2878a1ecc370e84afbfc1e","reason":"sha_mismatch","layer":"publish check"}
+2026-12-14T18:22:09.797Z B (not a member) /api/receipt {"status":200,"verdict":"HOLD","reason":"unknown_team","layer":"cts-check verifier"}
+2026-12-14T18:22:10.201Z A /api/publish made-up receipt {"status":200,"published":false,"receiptId":"0000000000000000000000000000000000000000000000000000000000000000","reason":"no_receipt","layer":"verify check"}
+2026-12-14T18:22:10.458Z signed-out /api/receipt {"status":401,"error":"sign in first"}
