@@ -61,6 +61,42 @@ function tryParse(s: string): Record<string, unknown> | null {
   }
 }
 
+// Span offset repair (APP-DEPLOY-1 gap 2). Live Nova 2 Lite gets the `surface`
+// right but miscounts offsets on some numbers: for "Hall B has 120 seats." it
+// returns value {start 11, end 19, surface "120 seats"} (one short), and for
+// "1200" end 17 (two long). The core never searches for a surface, so this
+// boundary maps a span to where its own claimed surface really sits in the
+// clause text, and only when that place is unambiguous:
+//   1. slice(start, end) === surface: kept as is;
+//   2. the surface starts at `start`: end := start + surface.length;
+//   3. the surface occurs exactly once in the clause text: moved there;
+//   4. otherwise (absent, or repeated with a wrong start): left unchanged, so
+//      the core rejects it as a role span and the text HOLDs.
+// The surface itself is never changed, so the core still checks exactly the
+// text Nova named: bounds, slice equality, token boundaries and non-overlap.
+function repairSpan(clauseText: string, s: unknown): unknown {
+  if (!isObject(s) || typeof s.surface !== "string" || s.surface.length === 0) return s;
+  const surface = s.surface;
+  const start = s.start;
+  if (Number.isInteger(start) && Number.isInteger(s.end) && clauseText.slice(start as number, s.end as number) === surface) return s;
+  if (Number.isInteger(start) && clauseText.startsWith(surface, start as number)) {
+    return { ...s, end: (start as number) + surface.length };
+  }
+  const first = clauseText.indexOf(surface);
+  if (first >= 0 && clauseText.indexOf(surface, first + 1) < 0) {
+    return { ...s, start: first, end: first + surface.length };
+  }
+  return s;
+}
+
+function repairSpans(clauseText: string, spans: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [role, v] of Object.entries(spans)) {
+    out[role] = Array.isArray(v) ? v.map((x) => repairSpan(clauseText, x)) : repairSpan(clauseText, v);
+  }
+  return out;
+}
+
 // Turn Nova's reply into an Extraction. UNTRUSTED: reads ONLY the clause
 // structural fields and never any verdict/hash/receipt/team field a model might
 // smuggle in. Any missing/invalid shape fails closed. The core re-validates
@@ -78,7 +114,7 @@ export function parseNovaExtraction(modelText: string, rawText: string): Extract
       text: c.text,
     };
     if (c.frame !== undefined) clause.frame = c.frame as ExtractedClause["frame"];
-    if (isObject(c.spans)) clause.spans = c.spans as ExtractedClause["spans"];
+    if (isObject(c.spans)) clause.spans = repairSpans(c.text, c.spans) as ExtractedClause["spans"];
     if (c.kindHint === "fact" || c.kindHint === "framing") clause.kindHint = c.kindHint;
     clauses.push(clause);
   }

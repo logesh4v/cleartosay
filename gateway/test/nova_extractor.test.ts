@@ -80,3 +80,56 @@ test("prepare() returns a synchronous replay extractor; a text the model failed 
   const bad = extractor.extractSource("Unknown line.");
   assert.equal(bad.clauses[0].start, -1);
 });
+
+// APP-DEPLOY-1 gap 2: live Nova 2 Lite replies recorded 2026-12-14 for these
+// exact drafts. The surface is right; the offsets are not ("120 seats" ends at
+// 19, one short; "1200" ends at 17, two long).
+const LIVE_120 = '```json\n{"clauses":[{"clauseId":"c1","sentenceId":"s1","text":"Hall B has 120 seats.","frame":"F1","spans":{"subject":{"start":0,"end":6,"surface":"Hall B"},"relationVerb":{"start":7,"end":10,"surface":"has"},"value":{"start":11,"end":19,"surface":"120 seats"}}}]}\n```';
+const LIVE_1200 = '{"clauses":[{"clauseId":"c1","sentenceId":"s1","text":"Hall B has 1200 seats.","frame":"F1","spans":{"subject":{"start":0,"end":6,"surface":"Hall B"},"relationVerb":{"start":7,"end":10,"surface":"has"},"value":{"start":11,"end":17,"surface":"1200"}}}]}';
+
+function valueSpan(reply: string, raw: string) {
+  const c = parseNovaExtraction(reply, raw).clauses[0];
+  return c.spans!.value as { start: number; end: number; surface: string };
+}
+
+test("span repair: a miscounted end is fixed from the surface at the same start (live '120 seats' and '1200')", () => {
+  const v = valueSpan(LIVE_120, "Hall B has 120 seats.");
+  assert.deepEqual(v, { start: 11, end: 20, surface: "120 seats" });
+  assert.equal("Hall B has 120 seats.".slice(v.start, v.end), v.surface);
+  const w = valueSpan(LIVE_1200, "Hall B has 1200 seats.");
+  assert.deepEqual(w, { start: 11, end: 15, surface: "1200" });
+});
+
+test("span repair: a wrong start moves only to a unique occurrence; a repeated or absent surface is left for the core to reject", () => {
+  const mk = (text: string, value: object) =>
+    JSON.stringify({ clauses: [{ clauseId: "c1", sentenceId: "s1", text, frame: "F1", spans: { value } }] });
+  // unique occurrence, wrong start -> moved
+  assert.deepEqual(valueSpan(mk("Hall B has 120 seats.", { start: 3, end: 9, surface: "120 seats" }), "Hall B has 120 seats."), { start: 11, end: 20, surface: "120 seats" });
+  // two occurrences, wrong start -> unchanged (ambiguous)
+  const twice = "Room 12 has 12 seats.";
+  assert.deepEqual(valueSpan(mk(twice, { start: 1, end: 3, surface: "12" }), twice), { start: 1, end: 3, surface: "12" });
+  // surface not in the text -> unchanged; the surface is never rewritten
+  assert.deepEqual(valueSpan(mk("Hall B has 120 seats.", { start: 11, end: 19, surface: "200 seats" }), "Hall B has 120 seats."), { start: 11, end: 19, surface: "200 seats" });
+  // a correct span and the "implied" subject pass through untouched
+  const ok = JSON.parse(mk("Hall B has 80 seats.", { start: 11, end: 19, surface: "80 seats" }));
+  ok.clauses[0].spans.subject = "implied";
+  const c = parseNovaExtraction(JSON.stringify(ok), "Hall B has 80 seats.").clauses[0];
+  assert.equal(c.spans!.subject, "implied");
+  assert.deepEqual(c.spans!.value, { start: 11, end: 19, surface: "80 seats" });
+});
+
+test("span repair end to end: live '120 seats' vs source '80 seats' now HOLDs on the number, not on the span; the CLEAR control stays CLEAR", async () => {
+  const { verify } = await import("../../verifier/src/verify.ts");
+  const { defaultPolicy } = await import("../../verifier/test/build.ts");
+  const LIVE_80 = '```json\n{"clauses":[{"clauseId":"c1","sentenceId":"s1","text":"Hall B has 80 seats.","frame":"F1","spans":{"subject":{"start":0,"end":6,"surface":"Hall B"},"relationVerb":{"start":7,"end":10,"surface":"has"},"value":{"start":11,"end":19,"surface":"80 seats"}}}]}\n```';
+  const replies: Record<string, string> = { "Hall B has 80 seats.": LIVE_80, "Hall B has 120 seats.": LIVE_120 };
+  const nova = new NovaExtractor({ converse: async (t) => replies[t.trim()] ?? "" });
+  const source = { sourceId: "s1", eventId: "E_MAR", approvedAt: "2026-12-01T00:00:00.000Z", text: "Hall B has 80 seats." };
+  const run = async (draft: string) =>
+    verify({ draft, eventId: "E_MAR", sources: [source], policy: defaultPolicy() }, await nova.prepare([draft, source.text]));
+  const hold = await run("Hall B has 120 seats.");
+  assert.equal(hold.verdict, "HOLD");
+  assert.notEqual(hold.reason, "role span");
+  assert.equal(hold.reason, "slot number");
+  assert.equal((await run("Hall B has 80 seats.")).verdict, "CLEAR");
+});
