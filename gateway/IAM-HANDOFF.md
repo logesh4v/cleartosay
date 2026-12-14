@@ -269,6 +269,22 @@ Check (prints OK when GetGateway is present):
 if aws iam get-role-policy --role-name cts-agent-invoker --policy-name cts-agent-invoker-inline --query "PolicyDocument.Statement[0].Action" --output text | grep -q GetGateway; then echo "OK: cts-agent-invoker has GetGateway + InvokeGateway on the gateway"; else echo "STOP: GetGateway not attached"; fi
 ```
 
+### Step 21 - after D5.14 and D5.15 PASS: D6a teardown of every D5 artefact
+
+Kiro Crew safety floors block the agent from `lambda delete-function`
+(`aws-destructive-lambda-delete-function`) and `logs delete-*`
+(`aws-destructive-logs-delete`), so this is owner-run. It is DEPLOY-PLAN D6a's
+deletions in its order, as one line: the three D5 functions, their three log
+groups, the D5 receipts table, the gateway role's D5 invoke policy, and the
+four D5 roles with their inline policies. Each delete prints `deleted ...` or
+the AWS error and the line carries on, so a re-run after a partial run is safe.
+It touches nothing in production. The agent then runs D6a Gate 0 (read-only),
+which must print PASS.
+
+```
+for f in cts-check-d5 cts-verify-d5 cts-publish-d5; do aws lambda delete-function --function-name "$f" --region ap-southeast-2 && echo "deleted function $f"; done; for g in cts-check-d5 cts-verify-d5 cts-publish-d5; do aws logs delete-log-group --log-group-name "/aws/lambda/$g" --region ap-southeast-2 && echo "deleted log group /aws/lambda/$g"; done; aws dynamodb delete-table --table-name cts-receipts-d5 --region ap-southeast-2 > /dev/null && aws dynamodb wait table-not-exists --table-name cts-receipts-d5 --region ap-southeast-2 && echo "deleted table cts-receipts-d5"; aws iam delete-role-policy --role-name cts-gateway-role --policy-name cts-gateway-d5-invoke && echo "deleted policy cts-gateway-role/cts-gateway-d5-invoke"; for r in cts-verify-d5 cts-publish-d5 cts-check-d5; do aws iam delete-role-policy --role-name "$r-role" --policy-name "$r-inline" && echo "deleted policy $r-role/$r-inline"; aws iam delete-role --role-name "$r-role" && echo "deleted role $r-role"; done; aws iam delete-role-policy --role-name cts-d5-tester --policy-name cts-d5-tester-inline && echo "deleted policy cts-d5-tester/cts-d5-tester-inline"; aws iam delete-role --role-name cts-d5-tester && echo "deleted role cts-d5-tester"; echo "DONE: Step 21 finished; tell the agent to run D6a Gate 0"
+```
+
 ---
 
 ## After the IAM is in place
