@@ -5,6 +5,23 @@ statement stays under the AgentCore 2048-char policy-statement limit
 (`agentcore add policy` sends the whole file as the statement). The permit
 blocks in the `.cedar` files are unchanged; only the comments moved here.
 
+## File layout (one statement per policy)
+
+An AgentCore policy holds exactly one Cedar statement, so the publish gate is
+two policies in the same engine (the engine evaluates every policy together,
+deny-by-default):
+
+- `policy-verify.cedar` - the `cts_get_verification_permit` permit.
+- `policy.cedar` - the `cts_publish_after_clear` temporal permit. Deploy it
+  together with `policy-verify.cedar`.
+- `policy-single-use.cedar` - the OPTIONAL stricter `cts_publish_after_clear_single_use`
+  permit; use it WITH `policy-verify.cedar` and INSTEAD OF `policy.cedar`.
+
+Each permit is byte-identical to the original bundled form; the split was
+proven by comment/blank-stripping the old bundled files and the concatenated
+new files and diffing (empty). Correlation across the two policies is proven at
+deploy time by the D5 refusal checks.
+
 ## policy.cedar
 
 ClearToSay publish gate - the temporal (Dogwood, Cedar-compatible) policy for

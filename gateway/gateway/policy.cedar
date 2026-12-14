@@ -1,13 +1,8 @@
-// ClearToSay publish gate - temporal Cedar policy for the AgentCore Gateway
-// policy engine. Deny-by-default. GATEWAY_ARN is filled at deploy time
-// (OWNER-IAM step 18). Rationale, syntax notes and sources: POLICY-NOTES.md.
-
-@id("cts_get_verification_permit")
-permit (
-    principal == AgentCore::IamEntity::"arn:aws:sts::633898796092:assumed-role/cts-agent-invoker",
-    action == AgentCore::Action::"ctsVerify___get_verification",
-    resource == AgentCore::Gateway::"GATEWAY_ARN"
-);
+// Policy 2 of the publish gate: permit publish_post only after a CLEAR
+// get_verification for the same receipt id, within 1h, in this session
+// (temporal). Deploy together with policy-verify.cedar in the same engine; the
+// engine evaluates every policy, deny-by-default. GATEWAY_ARN is filled at
+// deploy (OWNER-IAM step 18). See POLICY-NOTES.md.
 
 @id("cts_publish_after_clear")
 permit (

@@ -1,8 +1,9 @@
-// The AgentCore policy engine rejects a policy statement of 2048 chars or more
-// (`agentcore add policy` sends the whole .cedar file as the statement, so a
-// long comment block can push it over - this is what broke the first D4.7
-// deploy). This guard fails if any source .cedar, once filled with the live
-// gateway ARN, reaches the limit, so a comment block can never grow back in.
+// An AgentCore policy must hold EXACTLY ONE Cedar statement, and the engine
+// rejects a statement of 2048 chars or more (`agentcore add policy` sends the
+// whole .cedar file as the statement, so a long comment block can push it over
+// - both broke the first D4.7 deploys). This guard fails if any source .cedar
+// holds more than one statement, or once filled with the live gateway ARN
+// reaches the limit, so neither a second permit nor a comment block can grow in.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -27,8 +28,14 @@ const sources = readdirSync(gatewayDir).filter(
 assert.ok(sources.length > 0, "found at least one source .cedar to check");
 
 for (const name of sources) {
-  test(`${name}: filled statement stays under ${LIMIT} chars`, () => {
+  test(`${name}: exactly one statement, filled under ${LIMIT} chars`, () => {
     const raw = readFileSync(gatewayDir + name, "utf8");
+    const statements = (raw.match(/^\s*(permit|forbid)\s*\(/gm) ?? []).length;
+    assert.equal(
+      statements,
+      1,
+      `${name} must hold exactly one policy statement, found ${statements}`,
+    );
     const filled = raw
       .replaceAll("GATEWAY_ARN", SAMPLE_ARN)
       .replaceAll("POLICY_ENGINE_ID", SAMPLE_ENGINE_ID);

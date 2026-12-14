@@ -1,14 +1,7 @@
-// OPTIONAL stricter single-use variant of the publish gate. Use INSTEAD OF
-// cts_publish_after_clear in policy.cedar, never alongside it. GATEWAY_ARN is
-// filled at deploy time (OWNER-IAM step 18). Rationale and the [UNVERIFIED]
-// correlation caveat: POLICY-NOTES.md.
-
-@id("cts_get_verification_permit")
-permit (
-    principal == AgentCore::IamEntity::"arn:aws:sts::633898796092:assumed-role/cts-agent-invoker",
-    action == AgentCore::Action::"ctsVerify___get_verification",
-    resource == AgentCore::Gateway::"GATEWAY_ARN"
-);
+// OPTIONAL stricter single-use publish permit. Use WITH policy-verify.cedar and
+// INSTEAD OF policy.cedar, never alongside policy.cedar. One statement per
+// policy. GATEWAY_ARN is filled at deploy. [UNVERIFIED] correlation caveat and
+// rationale: POLICY-NOTES.md.
 
 @id("cts_publish_after_clear_single_use")
 permit (
