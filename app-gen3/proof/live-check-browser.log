@@ -1,0 +1,11 @@
+signed-out form true
+signed up, header "cts-check-ui-1797259755081@example.com Sign out"
+sources table "textkindapprovedHall B has 80 seats.active2026-12-14"
+CLEAR draft verdict "CLEAR every fact matched an approved source. factmatched source linetyped slotsHall B has 80 seats.Hall B has 80 seats.{\"subject\":\"Hall B\",\"relation\":\"CAPACITY\",\"value\":\"80/1 seat\"} Publish"
+publish note "Publish is not connected yet. Nothing was posted and no receipt was minted. It will go through the AgentCore Gateway once that wiring is approved."
+HOLD draft verdict "HOLD slot number draftreasonsourcenext Hall B has 90 seats. slot number (number) Hall B has 80 seats. Correct the number in the draft to match the source, or approve a source that states it. Publish is disabled while the draft is held."
+after reload still signed in "cts-check-ui-1797259755081@example.com Sign out"
+signed out shows form true
+signed back in, team kept "UI Team"
+page errors []
+TEST USER TO DELETE: cts-check-ui-1797259755081@example.com

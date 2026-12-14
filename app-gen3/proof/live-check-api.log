@@ -1,0 +1,19 @@
+GET / {"status":200,"loadsAppJs":true}
+GET /app.js {"status":200,"bytes":227390}
+GET /api/config {"status":200,"backendHost":"source-upload-8224fa--cleartosay.backend.amplify.app","model":"global.amazon.nova-2-lite-v1:0","region":"ap-southeast-2"}
+user a {"email":"cts-check-a-1797259510880@example.com","signedUp":true,"signedIn":true,"userId":"i9ptiK03YyCZaPZ49xITlvVahv4E5vMT"}
+user b {"email":"cts-check-b-1797259515427@example.com","signedUp":true,"signedIn":true,"userId":"mibAA8iLx20ahxpDC75IlWypYqIwKpkg"}
+A create_team {"teamId":"68e8888d-e4d0-4ff3-ab66-1ebc37eb3e66"}
+A declare name 'Hall B' (proper, singular) {"ok":true}
+A add source {"ok":true,"source":"Hall B has 80 seats."}
+A list sources {"rows":1}
+A /api/check "Hall B has 80 seats." {"status":200,"model":"global.amazon.nova-2-lite-v1:0","ms":2179,"verdict":"CLEAR","facts":[{"fact":"Hall B has 80 seats.","sourceLine":"Hall B has 80 seats."}]}
+A /api/check "Hall B has 90 seats." {"status":200,"model":"global.amazon.nova-2-lite-v1:0","ms":1769,"verdict":"HOLD","headline":"slot number","details":[{"draft":"Hall B has 90 seats.","reason":"slot number","differing":["number"],"sourceLine":"Hall B has 80 seats."}]}
+A /api/check "Hall B has 120 seats." {"status":200,"model":"global.amazon.nova-2-lite-v1:0","ms":2002,"verdict":"HOLD","headline":"role span","details":[{"draft":"Hall B has 120 seats.","reason":"role span"}]}
+A /api/publish {"status":200,"state":"not_wired","published":false,"detail":"Publish is not connected yet. Nothing was posted and no receipt was minted. It will go through the AgentCore Gateway once that wiring is approved."}
+B reads A's team and sources {"teams":0,"sources":0}
+B writes a source into A's team {"refused":true,"error":"WRITE_CONFLICT"}
+B /api/check on A's team {"status":200,"verdict":"HOLD","headline":"unknown team","details":[{"draft":"","reason":"unknown_team"}]}
+signed-out reads sources {"rows":null,"error":"42501"}
+/api/check with no sign-in {"status":401,"body":{"error":"sign in first"}}
+TEST USERS TO DELETE: cts-check-a-1797259510880@example.com cts-check-b-1797259515427@example.com

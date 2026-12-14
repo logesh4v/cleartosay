@@ -1,0 +1,27 @@
+{
+  "name": "cleartosay-gen3",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ClearToSay on AWS Amplify Gen 3: static two-screen web app plus a Node /api server (live Amazon Nova + the deterministic verifier), managed Postgres with per-team RLS, managed sign-in.",
+  "license": "Apache-2.0",
+  "author": "S Logesh",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "bundle": "node bundle.mjs",
+    "package": "node bundle.mjs && adapter-nodejs build stage --entrypoint dist/server.mjs --route /api --static-dir public --no-trace"
+  },
+  "dependencies": {
+    "@aws-amplifygen3/auth-js": "^1.0.0",
+    "@aws-amplifygen3/backend-client-js": "^1.0.0",
+    "@aws-amplifygen3/db-js": "^1.0.0",
+    "@aws-amplifygen3/postgrest-js": "^1.0.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.1189.0"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-nodejs": "^1.0.0",
+    "esbuild": "^0.24.0"
+  }
+}

@@ -1,0 +1,10 @@
+.secrets/
+/amplify.local.json
+/.amplify/
+/dist/
+/public/
+/scratch/
+node_modules/
+.env
+.env.*
+/stage/
