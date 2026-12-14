@@ -282,8 +282,9 @@ test("production cts-check with a clean environment never mints for the fixture 
   process.env.AWS_LAMBDA_FUNCTION_NAME = "cts-check";
   const mod = await importFresh(join(prodTask, "handlers.mjs"));
   const before = puts.length;
-  await assert.rejects(mod.checkHandler({ draft: DRAFT }), /PostgresSourceStore not implemented/);
-  assert.equal(puts.length, before, "no PutItem from production while the Postgres seam is unbuilt");
+  // no Postgres store settings: the call errors before any read or mint
+  await assert.rejects(mod.checkHandler({ draft: DRAFT, userToken: "a.b.c" }), /CTS_APP_TEAM_ID is not set/);
+  assert.equal(puts.length, before, "no PutItem from production without its Postgres store settings");
 });
 
 test("R4-B1: packaged production verify and publish refuse a d5-issuer or no-issuer receipt in the production table", async () => {

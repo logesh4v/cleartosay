@@ -106,7 +106,7 @@ test("the issuer cannot be set from input: a caller-supplied issuer is dropped a
   };
   const event = { draft, issuer: "d5", team: "team-b", receipt: { issuer: "d5" } };
   const parsed = parseCheckEvent(event);
-  assert.deepEqual(Object.keys(parsed), ["draft"], "the event parser keeps only the draft");
+  assert.deepEqual(Object.keys(parsed), ["draft", "userToken"], "the event parser keeps only the draft and the user token");
   // Even an input object carrying issuer (bypassing the parser) cannot set it.
   const out = await checkDraft({ ...parsed, issuer: "d5" } as never, { sourceStore, extractor, receiptStore: spy, team: TEAM, issuer: "prod", now });
   assert.equal(out.verdict, "CLEAR");

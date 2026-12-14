@@ -29,7 +29,7 @@ import { parseCheckEvent } from "./events.ts";
 import { makeToolHandlers, logOutcome, allowlistFromEnv } from "./toolHandlers.ts";
 import { PROD_ISSUER, PROD_RECEIPTS_TABLE, D5_RECEIPTS_TABLE } from "./receiptStore.ts";
 import { NovaExtractor } from "./novaExtractor.ts";
-import { PostgresSourceStore } from "./postgresSourceStore.ts";
+import { PostgresSourceStore, postgresConfigFromEnv } from "./postgresSourceStore.ts";
 
 const REGION = process.env.CTS_REGION ?? "ap-southeast-2";
 const TABLE = process.env.CTS_RECEIPTS_TABLE ?? PROD_RECEIPTS_TABLE;
@@ -50,9 +50,8 @@ function nowSec(): number {
 }
 
 // cts-check (production): PostgresSourceStore + NovaExtractor, and nothing
-// else. Postgres is the Amplify-step seam and still throws until built (so the
-// production function HOLDs/errors, never CLEARs, until then); NovaExtractor is
-// the live Bedrock Nova 2 Lite call.
+// else. Postgres is the app's Gen 3 Data API under the user's RLS;
+// NovaExtractor is the live Bedrock Nova 2 Lite call.
 //
 // R3-B3: production has NO fixture mode. The D5 harness is a separate bundle
 // (handlersD5.ts -> dist/checkd5.mjs) deployed as a separate disposable
@@ -66,11 +65,18 @@ for (const name of D5_SETTINGS) {
     throw new Error(`cts-check production refuses to start: ${name} is set (D5 harness settings belong only to cts-check-d5)`);
   }
 }
-const sourceStore: SourceStore = new PostgresSourceStore();
 const extractor: Extractor | AsyncExtractorSource = new NovaExtractor({ region: REGION });
 
+// The Postgres store reads the bound team AS THE CALLING USER (their Data API
+// JWT, forwarded by the app's server function), so Postgres RLS decides
+// whether this user may use that team's sources at all. The token is an
+// authentication credential the Data API verifies, never trusted data: it
+// cannot choose the team, the verdict, the hash or the channel. Config is read
+// per call so a missing setting errors the call instead of the cold start of
+// cts-verify/cts-publish, which share this bundle.
 export async function checkHandler(event: unknown): Promise<unknown> {
-  const { draft } = parseCheckEvent(event);
+  const { draft, userToken } = parseCheckEvent(event);
+  const sourceStore: SourceStore = new PostgresSourceStore(postgresConfigFromEnv(process.env, TEAM), userToken);
   const out = await checkDraft({ draft }, { sourceStore, extractor, receiptStore: store, team: TEAM, issuer: ISSUER, now: nowSec });
   logOutcome("check", out.receiptId, out.verdict, out.reason);
   return out;

@@ -7,6 +7,10 @@
 
 export interface CheckEvent {
   draft: string;
+  // The signed-in user's Data API JWT, forwarded by the app's server function.
+  // An authentication credential for Postgres RLS (postgresSourceStore.ts),
+  // never a team, verdict or hash.
+  userToken: string;
 }
 export interface VerifyEvent {
   receiptId: string;
@@ -25,7 +29,7 @@ function str(v: unknown): string {
 // here on purpose.
 export function parseCheckEvent(event: unknown): CheckEvent {
   const e = (event ?? {}) as Record<string, unknown>;
-  return { draft: str(e.draft) };
+  return { draft: str(e.draft), userToken: str(e.userToken) };
 }
 
 export function parseVerifyEvent(event: unknown): VerifyEvent {
