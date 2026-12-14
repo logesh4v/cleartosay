@@ -208,9 +208,35 @@ test("only the two receipt-writer roles hold dynamodb:PutItem (R3-m1 boundary)",
   assert.deepEqual(writers.sort(), ["cts-check-d5-lambda-perms.json", "cts-check-lambda-perms.json"]);
 });
 
-test("the committed AgentCore project is the empty `agentcore create` state", () => {
+test("the committed AgentCore project is the live cts-gateway declaration (IAM auth, ENFORCE, two permit policies)", () => {
   const j = JSON.parse(read("ctsgateway/agentcore/agentcore.json"));
-  assert.deepEqual(j, { name: "ctsgateway", version: 2, managedBy: "CDK" });
+  assert.equal(j.name, "ctsgateway");
+  assert.equal(j.managedBy, "CDK");
+  for (const k of ["runtimes", "memories", "knowledgeBases", "credentials"]) assert.deepEqual(j[k], [], `${k} stays empty`);
+  assert.equal(j.agentCoreGateways.length, 1);
+  const g = j.agentCoreGateways[0];
+  assert.equal(g.name, "cts-gateway");
+  assert.equal(g.authorizerType, "AWS_IAM");
+  assert.equal(g.executionRoleArn, "arn:aws:iam::633898796092:role/cts-gateway-role");
+  assert.deepEqual(g.policyEngineConfiguration, { policyEngineName: "cts_policy_engine", mode: "ENFORCE" });
+  assert.deepEqual(
+    g.targets.map((t: any) => [t.name, t.targetType, t.lambdaFunctionArn.lambdaArn]),
+    [
+      ["ctsVerify", "lambdaFunctionArn", "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-verify"],
+      ["ctsPublish", "lambdaFunctionArn", "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-publish"],
+    ],
+  );
+  assert.equal(j.policyEngines.length, 1);
+  const ps = j.policyEngines[0].policies;
+  assert.deepEqual(ps.map((p: any) => p.name), ["ctsGetVerification", "ctsPublishAfterClear"]);
+  for (const p of ps) {
+    assert.equal(p.enforcementMode, "ACTIVE");
+    assert.equal(p.validationMode, "FAIL_ON_ANY_FINDINGS");
+    assert.ok(p.statement.includes('assumed-role/cts-agent-invoker"'), `${p.name} binds the invoker principal`);
+    assert.ok(!/\bforbid\b/.test(p.statement.replace(/\/\/.*$/gm, "")) && /\bpermit\b/.test(p.statement), `${p.name} is a permit (deny-by-default engine)`);
+  }
+  assert.ok(/formerly within 1h[\s\S]*output\.verdict:\s*"CLEAR"/.test(ps[1].statement), "publish needs an earlier CLEAR for the same receipt");
+  assert.deepEqual(JSON.parse(read("ctsgateway/agentcore/aws-targets.json")), [{ name: "default", account: "633898796092", region: "ap-southeast-2" }]);
 });
 
 test("R6-m2: no runbook asks for keys to be added; D5 fails closed unless default already reads ~/.aws/credentials", () => {

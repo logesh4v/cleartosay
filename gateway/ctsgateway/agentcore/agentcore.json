@@ -1,5 +1,68 @@
 {
   "name": "ctsgateway",
   "version": 2,
-  "managedBy": "CDK"
+  "managedBy": "CDK",
+  "runtimes": [],
+  "memories": [],
+  "knowledgeBases": [],
+  "credentials": [],
+  "evaluators": [],
+  "onlineEvalConfigs": [],
+  "agentCoreGateways": [
+    {
+      "name": "cts-gateway",
+      "protocolType": "MCP",
+      "targets": [
+        {
+          "name": "ctsVerify",
+          "targetType": "lambdaFunctionArn",
+          "lambdaFunctionArn": {
+            "lambdaArn": "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-verify",
+            "toolSchemaFile": "../gateway/tool-schema-verify.json"
+          }
+        },
+        {
+          "name": "ctsPublish",
+          "targetType": "lambdaFunctionArn",
+          "lambdaFunctionArn": {
+            "lambdaArn": "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-publish",
+            "toolSchemaFile": "../gateway/tool-schema-publish.json"
+          }
+        }
+      ],
+      "authorizerType": "AWS_IAM",
+      "enableSemanticSearch": false,
+      "exceptionLevel": "NONE",
+      "policyEngineConfiguration": {
+        "policyEngineName": "cts_policy_engine",
+        "mode": "ENFORCE"
+      },
+      "executionRoleArn": "arn:aws:iam::633898796092:role/cts-gateway-role"
+    }
+  ],
+  "policyEngines": [
+    {
+      "name": "cts_policy_engine",
+      "policies": [
+        {
+          "name": "ctsGetVerification",
+          "statement": "// Policy 1 of the publish gate: permit get_verification so a CLEAR call is\n// recorded as a 'response' event (without it the call is denied and recorded as\n// 'error', which no 'response' condition matches). One statement per AgentCore\n// policy. arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway/ctsgateway-default-cts-gateway-vk0eae1n7x is filled at deploy (OWNER-IAM step 18). See POLICY-NOTES.md.\n\n@id(\"cts_get_verification_permit\")\npermit (\n    principal == AgentCore::IamEntity::\"arn:aws:sts::633898796092:assumed-role/cts-agent-invoker\",\n    action == AgentCore::Action::\"ctsVerify___get_verification\",\n    resource == AgentCore::Gateway::\"arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway/ctsgateway-default-cts-gateway-vk0eae1n7x\"\n);\n",
+          "sourceFile": "../gateway/policy-verify.filled.cedar",
+          "validationMode": "FAIL_ON_ANY_FINDINGS",
+          "enforcementMode": "ACTIVE",
+          "authorizationPhase": "INITIATE"
+        },
+        {
+          "name": "ctsPublishAfterClear",
+          "statement": "// Policy 2 of the publish gate: permit publish_post only after a CLEAR\n// get_verification for the same receipt id, within 1h, in this session\n// (temporal). Deploy together with policy-verify.cedar in the same engine; the\n// engine evaluates every policy, deny-by-default. arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway/ctsgateway-default-cts-gateway-vk0eae1n7x is filled at\n// deploy (OWNER-IAM step 18). See POLICY-NOTES.md.\n\n@id(\"cts_publish_after_clear\")\npermit (\n    principal == AgentCore::IamEntity::\"arn:aws:sts::633898796092:assumed-role/cts-agent-invoker\",\n    action == AgentCore::Action::\"ctsPublish___publish_post\",\n    resource == AgentCore::Gateway::\"arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway/ctsgateway-default-cts-gateway-vk0eae1n7x\"\n)\nwhen temporal {\n    formerly within 1h AgentCore::Action::\"ctsVerify___get_verification\"::response{\n        eventResource:    resource,\n        input.receiptId:  context.input.receiptId,\n        output.verdict:   \"CLEAR\"\n    }\n};\n",
+          "sourceFile": "../gateway/policy.filled.cedar",
+          "validationMode": "FAIL_ON_ANY_FINDINGS",
+          "enforcementMode": "ACTIVE",
+          "authorizationPhase": "INITIATE"
+        }
+      ]
+    }
+  ],
+  "configBundles": [],
+  "harnesses": []
 }

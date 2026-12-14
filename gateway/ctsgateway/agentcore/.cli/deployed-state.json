@@ -1,0 +1,10 @@
+{
+  "targets": {
+    "default": {
+      "stackArn": "arn:aws:cloudformation:ap-southeast-2:633898796092:stack/AgentCore-ctsgateway-default/e3f7f2f0-f7cd-11f1-acff-06ffc65778f9",
+      "resources": {
+        "credentials": {}
+      }
+    }
+  }
+}
