@@ -16,7 +16,10 @@
   "backend": {
     "auth": {
       "appName": "ClearToSay",
-      "emailAndPassword": { "enabled": true }
+      // Invite-only (APP-PUBLISH-1): sign-up answers 400
+      // EMAIL_PASSWORD_SIGN_UP_DISABLED; an admin creates each account with
+      // `aws amplifygen3 backend user create`, and existing users sign in.
+      "emailAndPassword": { "enabled": true, "disableSignUp": true }
     }
   }
 }

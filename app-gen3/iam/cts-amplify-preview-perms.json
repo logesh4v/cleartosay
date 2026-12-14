@@ -1,0 +1,75 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PushLogs",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": [
+        "arn:aws:logs:ap-southeast-2:633898796092:log-group:/aws/amplifygen3/cleartosay/build:log-stream:*",
+        "arn:aws:logs:ap-southeast-2:633898796092:log-group:/aws/amplifygen3/cleartosay/preview/runtime-logs.local:log-stream:*"
+      ]
+    },
+    {
+      "Sid": "CreateLogGroups",
+      "Effect": "Allow",
+      "Action": "logs:CreateLogGroup",
+      "Resource": [
+        "arn:aws:logs:ap-southeast-2:633898796092:log-group:/aws/amplifygen3/cleartosay/build:*",
+        "arn:aws:logs:ap-southeast-2:633898796092:log-group:/aws/amplifygen3/cleartosay/preview/runtime-logs.local:*"
+      ]
+    },
+    {
+      "Sid": "CacheInvalidation",
+      "Effect": "Allow",
+      "Action": ["amplifygen3:StartCacheRevalidation", "amplifygen3:ResetCache"],
+      "Resource": "arn:aws:amplifygen3:ap-southeast-2:633898796092:app/cleartosay/environment/preview/deployment/*"
+    },
+    {
+      "Sid": "BackendConnect",
+      "Effect": "Allow",
+      "Action": "amplifygen3:Connect",
+      "Resource": "arn:aws:amplifygen3:ap-southeast-2:633898796092:app/cleartosay/environment/preview/branch/*",
+      "Condition": { "StringEquals": { "aws:ResourceAccount": "633898796092" } }
+    },
+    {
+      "Sid": "BackendDatabaseToken",
+      "Effect": "Allow",
+      "Action": "signin:CreateOAuth2Token",
+      "Resource": "arn:aws:signin:ap-southeast-2:633898796092:service-principal/amplifygen3.amazonaws.com"
+    },
+    {
+      "Sid": "NovaProfileOnly",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:ap-southeast-2:633898796092:inference-profile/global.amazon.nova-2-lite-v1:0",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "ap-southeast-2" } }
+    },
+    {
+      "Sid": "NovaInRegionModelViaProfile",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:ap-southeast-2::foundation-model/amazon.nova-2-lite-v1:0",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "ap-southeast-2", "bedrock:InferenceProfileArn": "arn:aws:bedrock:ap-southeast-2:633898796092:inference-profile/global.amazon.nova-2-lite-v1:0" } }
+    },
+    {
+      "Sid": "NovaGlobalModelViaProfile",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:::foundation-model/amazon.nova-2-lite-v1:0",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "unspecified", "bedrock:InferenceProfileArn": "arn:aws:bedrock:ap-southeast-2:633898796092:inference-profile/global.amazon.nova-2-lite-v1:0" } }
+    },
+    {
+      "Sid": "InvokeProductionCheckOnly",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:ap-southeast-2:633898796092:function:cts-check"
+    },
+    {
+      "Sid": "ActAsTheOneCedarPrincipal",
+      "Effect": "Allow",
+      "Action": "sts:AssumeRole",
+      "Resource": "arn:aws:iam::633898796092:role/cts-agent-invoker"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AmplifyGen3PreviewOnly",
+      "Effect": "Allow",
+      "Principal": { "Service": "amplifygen3.amazonaws.com" },
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "StringEquals": { "aws:SourceAccount": "633898796092" },
+        "ArnEquals": { "aws:SourceArn": "arn:aws:amplifygen3:ap-southeast-2:633898796092:app/cleartosay/environment/preview" }
+      }
+    }
+  ]
+}

@@ -5,7 +5,19 @@
 //   GET  /api/config   backend URL + publishable key for the browser client
 //                      (both are meant for clients; RLS protects the data)
 //   POST /api/check    { teamId, draft } with the user's JWT -> CLEAR/HOLD
-//   POST /api/publish  placeholder: always "not_wired", never a fake success
+//   POST /api/receipt  { draft } with the user's JWT -> invokes the production
+//                      cts-check Lambda, which re-checks the exact text against
+//                      the gateway-bound team (under this user's RLS) and
+//                      writes a receipt only on CLEAR
+//   POST /api/publish  { receiptId, draft } with the user's JWT -> AgentCore
+//                      Gateway get_verification + publish_post, as
+//                      cts-agent-invoker, in one policy session
+//
+// AWS access: this server runs on Amplify compute with the environment role
+// app-gen3/iam/cts-amplify-preview-role.json (full role-permissions mode). That
+// role may invoke cts-check, assume cts-agent-invoker, and call the pinned Nova
+// profile; nothing else. The browser gets no AWS credentials and no verdict
+// comes from it: every answer is read from cts-check or the gateway.
 //
 // /api/check reads the team's sources AS THE SIGNED-IN USER (their JWT goes to
 // the Data API), so Postgres RLS decides which team rows exist for this call:
@@ -14,18 +26,29 @@
 // clauses; the deterministic verifier owns the verdict.
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createClient } from "@aws-amplifygen3/backend-client-js";
 import { TeamStore, type TeamData } from "../../app/src/teamStore.ts";
+import { loadTeamData } from "../../gateway/src/postgresSourceStore.ts";
+import { requestReceipt, publishWithReceipt, makeAwsTransports, type Transports } from "../../gateway/src/appPublishClient.ts";
 import { createExtractor } from "../../app/src/extractorPort.ts";
 import { runCheck } from "../../app/src/verifyService.ts";
 import { buildScreen, unknownTeamScreen } from "../../app/src/screen.ts";
-import { UnwiredPublishPort } from "../../app/src/publishPort.ts";
 import { CTS_REGION, NOVA_MODEL_ID } from "../../app/src/config.ts";
 
 const MAX_BODY = 64 * 1024;
 const MAX_DRAFT = 4000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const publisher = new UnwiredPublishPort();
+const RECEIPT = /^[0-9a-f]{64}$/;
+
+// The live gateway and the production cts-check (GATEWAY-LIVE-1 section 4).
+// Not secrets; fixed here so the wiring is reviewable in code.
+const PUBLISH = {
+  region: CTS_REGION,
+  checkFunction: "cts-check",
+  invokerRoleArn: "arn:aws:iam::633898796092:role/cts-agent-invoker",
+  gatewayUrl: "https://ctsgateway-default-cts-gateway-vk0eae1n7x.gateway.bedrock-agentcore.ap-southeast-2.amazonaws.com/mcp",
+};
+let transports: Promise<Transports> | null = null;
+const aws = () => (transports ??= makeAwsTransports(PUBLISH));
 
 function backendEnv() {
   const url = process.env.AMPLIFY_BACKEND_URL;
@@ -60,41 +83,12 @@ function bearer(req: IncomingMessage): string | null {
   return m ? m[1] : null;
 }
 
-// Load one team as the caller sees it under RLS. null = not a member (or no
-// such team): the caller learns nothing about other teams.
+// Load one team as the caller sees it under RLS (the same Data API reader
+// cts-check uses). null = not a member (or no such team).
 async function loadTeamAsUser(jwt: string, teamId: string): Promise<TeamData | null> {
   const env = backendEnv();
   if (!env) throw new Error("backend not configured");
-  const db = createClient(env.url, env.key, { webTokenProvider: () => jwt });
-  const team = await db.from("teams").select("id, event_id").eq("id", teamId).maybeSingle();
-  if (team.error) throw new Error(`teams: ${team.error.code} ${team.error.message}`);
-  if (!team.data) return null;
-  const [src, ent] = await Promise.all([
-    db.from("sources").select("id, text, lifecycle, approved, approved_at").eq("team_id", teamId),
-    db.from("entities").select("canonical, proper, number").eq("team_id", teamId),
-  ]);
-  if (src.error) throw new Error(`sources: ${src.error.code} ${src.error.message}`);
-  if (ent.error) throw new Error(`entities: ${ent.error.code} ${ent.error.message}`);
-  const eventId = String(team.data.event_id);
-  return {
-    orgId: teamId,
-    eventId,
-    channel: "not-wired",
-    ttlSeconds: 3600,
-    sources: (src.data ?? []).map((s: any) => ({
-      sourceId: String(s.id),
-      eventId,
-      approvedAt: new Date(s.approved_at).toISOString(),
-      text: String(s.text),
-      lifecycle: s.lifecycle === "correction" ? "correction" : "active",
-      approved: s.approved !== false,
-    })),
-    entities: (ent.data ?? []).map((e: any) => {
-      const canonical = String(e.canonical).trim().toLowerCase();
-      return { canonical, aliases: [canonical], proper: e.proper !== false, number: e.number === "pl" ? "pl" : e.number === "sg" ? "sg" : undefined };
-    }),
-    orgWide: [],
-  };
+  return loadTeamData(env, jwt, teamId, { channel: "app-check", ttlSeconds: 3600 });
 }
 
 async function onCheck(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -119,21 +113,33 @@ async function onCheck(req: IncomingMessage, res: ServerResponse): Promise<void>
   send(res, 200, { screen, model: NOVA_MODEL_ID, ms: Date.now() - t0 });
 }
 
+async function onReceipt(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const jwt = bearer(req);
+  if (!jwt) return send(res, 401, { error: "sign in first" });
+  const body = await readJson(req);
+  const draft = body?.draft;
+  if (typeof draft !== "string" || draft.trim().length === 0 || draft.length > MAX_DRAFT) {
+    return send(res, 400, { error: `draft must be 1 to ${MAX_DRAFT} characters` });
+  }
+  const t0 = Date.now();
+  const out = await requestReceipt(await aws(), draft, jwt);
+  console.log(JSON.stringify({ at: "receipt", verdict: out.verdict, reason: out.reason, ms: Date.now() - t0 }));
+  send(res, 200, { ...out, layer: out.verdict === "CLEAR" ? undefined : "cts-check verifier" });
+}
+
 async function onPublish(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!bearer(req)) return send(res, 401, { error: "sign in first" });
   const body = await readJson(req);
-  const r = await publisher.publish({
-    orgId: String(body?.teamId ?? ""),
-    decisionId: "preview",
-    channel: "demo",
-    draftText: String(body?.draft ?? ""),
-  });
-  // Same not_wired state as the shared stub, with wording for the hosted app.
-  send(res, 200, {
-    ...r,
-    detail: "Publish is not connected yet. Nothing was posted and no receipt was minted. " +
-      "It will go through the AgentCore Gateway once that wiring is approved.",
-  });
+  const receiptId = body?.receiptId;
+  const draft = body?.draft;
+  if (typeof receiptId !== "string" || !RECEIPT.test(receiptId)) return send(res, 400, { error: "receiptId must be a receipt id" });
+  if (typeof draft !== "string" || draft.length === 0 || draft.length > MAX_DRAFT) {
+    return send(res, 400, { error: `draft must be 1 to ${MAX_DRAFT} characters` });
+  }
+  const t0 = Date.now();
+  const out = await publishWithReceipt(await aws(), receiptId, draft);
+  console.log(JSON.stringify({ at: "publish", published: out.published, reason: out.reason, layer: out.layer, ms: Date.now() - t0 }));
+  send(res, 200, out);
 }
 
 const server = createServer(async (req, res) => {
@@ -146,6 +152,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && path === "/api/health") return send(res, 200, { ok: true });
     if (req.method === "POST" && path === "/api/check") return await onCheck(req, res);
+    if (req.method === "POST" && path === "/api/receipt") return await onReceipt(req, res);
     if (req.method === "POST" && path === "/api/publish") return await onPublish(req, res);
     send(res, 404, { error: "not found" });
   } catch (e) {

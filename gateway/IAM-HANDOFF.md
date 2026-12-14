@@ -285,6 +285,42 @@ which must print PASS.
 for f in cts-check-d5 cts-verify-d5 cts-publish-d5; do aws lambda delete-function --function-name "$f" --region ap-southeast-2 && echo "deleted function $f"; done; for g in cts-check-d5 cts-verify-d5 cts-publish-d5; do aws logs delete-log-group --log-group-name "/aws/lambda/$g" --region ap-southeast-2 && echo "deleted log group /aws/lambda/$g"; done; aws dynamodb delete-table --table-name cts-receipts-d5 --region ap-southeast-2 > /dev/null && aws dynamodb wait table-not-exists --table-name cts-receipts-d5 --region ap-southeast-2 && echo "deleted table cts-receipts-d5"; aws iam delete-role-policy --role-name cts-gateway-role --policy-name cts-gateway-d5-invoke && echo "deleted policy cts-gateway-role/cts-gateway-d5-invoke"; for r in cts-verify-d5 cts-publish-d5 cts-check-d5; do aws iam delete-role-policy --role-name "$r-role" --policy-name "$r-inline" && echo "deleted policy $r-role/$r-inline"; aws iam delete-role --role-name "$r-role" && echo "deleted role $r-role"; done; aws iam delete-role-policy --role-name cts-d5-tester --policy-name cts-d5-tester-inline && echo "deleted policy cts-d5-tester/cts-d5-tester-inline"; aws iam delete-role --role-name cts-d5-tester && echo "deleted role cts-d5-tester"; echo "DONE: Step 21 finished; tell the agent to run D6a Gate 0"
 ```
 
+## App publish IAM (APP-PUBLISH-1, after D6a Gate 0 PASS)
+
+The Amplify Gen 3 server function is the one production caller. It runs on a
+least-privilege environment role of its own instead of the CLI-made
+`PowerUserAccess` role, so in `full` role-permissions mode it can do exactly
+what `app-gen3/iam/cts-amplify-preview-perms.json` lists: its build/runtime
+logs and cache, the backend connect, the pinned Nova 2 Lite profile,
+`lambda:InvokeFunction` on `cts-check` only, and `sts:AssumeRole` on
+`cts-agent-invoker` only. It holds no `dynamodb:PutItem` and no
+`bedrock-agentcore:InvokeGateway`. D6a Gate 0 was re-run read-only on
+2026-12-14 at about 00:25 IST and printed PASS. Run step 22, wait about a
+minute, then step 23. The agent then switches the environment to this role
+(`aws amplifygen3 env edit`, not IAM) and redeploys.
+
+Run each step as one line (change 22 to 23 for the next step):
+
+    awk '/^### Step 22 /{f=1;next} f&&/^```/{if(c++)exit;next} f&&c' /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/IAM-HANDOFF.md | zsh
+
+### Step 22 - create the Amplify preview environment role (app server only)
+
+```
+D=/Users/logesh/.kiro/crew/workspace/cleartosay/app-gen3/iam; aws iam create-role --role-name cts-amplify-preview --assume-role-policy-document "file://$D/cts-amplify-preview-trust.json" --query Role.Arn --output text && aws iam put-role-policy --role-name cts-amplify-preview --policy-name cts-amplify-preview-inline --policy-document "file://$D/cts-amplify-preview-perms.json" && echo "OK: Step 22 role cts-amplify-preview created with its one inline policy"
+```
+
+### Step 23 - let only that role assume cts-agent-invoker (replaces the dangling D5 tester trust)
+
+Today the invoker trusts `AROAZHF2QAQ6C7YOTYQ2U`, the id of the deleted
+`cts-d5-tester`, so nobody can assume it. This makes the Amplify preview role
+the one trusted caller. If it fails once with `MalformedPolicyDocument`
+("Invalid principal"), step 22's role has not propagated yet: wait 30-60 s and
+run step 23 again.
+
+```
+F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-agent-invoker-trust-amplify.json; aws iam update-assume-role-policy --role-name cts-agent-invoker --policy-document "file://$F" && aws iam get-role --role-name cts-agent-invoker --query "Role.AssumeRolePolicyDocument.Statement[0].Principal.AWS" --output text | grep -qx "arn:aws:iam::633898796092:role/cts-amplify-preview" && echo "OK: Step 23 cts-agent-invoker trusts only cts-amplify-preview" || echo "STOP: Step 23 trust not as expected"
+```
+
 ---
 
 ## After the IAM is in place

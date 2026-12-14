@@ -1,0 +1,11 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OnlyTheAmplifyPreviewRoleMayAssume",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::633898796092:role/cts-amplify-preview" },
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}

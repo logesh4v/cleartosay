@@ -2,17 +2,18 @@
 // managed auth; teams, sources and names live in its managed Postgres, where
 // row level security shows a user only the teams they belong to. Checking a
 // draft calls this app's own /api/check server route, which reads the team as
-// the same user and runs Amazon Nova + the deterministic verifier. Publish is
-// a placeholder that reports "not connected yet".
+// the same user and runs Amazon Nova + the deterministic verifier. Publish
+// asks the server for a receipt (/api/receipt: the production cts-check
+// re-checks the exact text and mints one only on CLEAR), then has the server
+// publish it through the AgentCore Gateway (/api/publish). The page never
+// holds AWS keys and never decides a verdict. Sign-up is invite-only: an admin
+// creates accounts, so the page offers sign-in only.
 
 import { createClient } from "@aws-amplifygen3/backend-client-js";
 import type { ScreenModel } from "../../app/src/screen.ts";
 
 const DRAFT_CLEAR = "Hall B has 80 seats.";
-// Same length as the source line on purpose: with live Nova, "120 seats" often
-// comes back with an off-by-one span end, which the verifier rejects as a
-// "role span" HOLD (fail-closed). "90 seats" shows the number mismatch itself.
-const DRAFT_HOLD = "Hall B has 90 seats.";
+const DRAFT_HOLD = "Hall B has 120 seats.";
 
 type Backend = ReturnType<typeof createClient>;
 let backend: Backend;
@@ -46,20 +47,15 @@ function renderSignedOut(msg = ""): void {
   el("who").textContent = "";
   el("app").innerHTML = `
     <section class="panel" style="max-width:420px">
-      <h2>Sign in or create an account</h2>
+      <h2>Sign in</h2>
+      <p class="muted">ClearToSay is invite-only. Ask your team admin for an account.</p>
       <label for="email">Email</label><input type="email" id="email" autocomplete="username" />
       <label for="password">Password (8 or more characters)</label><input type="password" id="password" autocomplete="current-password" />
-      <label for="name">Name (only for a new account)</label><input type="text" id="name" />
-      <p style="margin-top:10px"><button id="signIn">Sign in</button> <button class="secondary" id="signUp">Create account</button></p>
+      <p style="margin-top:10px"><button id="signIn">Sign in</button></p>
       <p id="authMsg" class="err">${esc(msg)}</p>
     </section>`;
   el("signIn").addEventListener("click", async () => {
     const { error } = await backend.auth.signIn.email({ email: val("email"), password: val("password") });
-    if (error) return void (el("authMsg").textContent = authError(error));
-    await start();
-  });
-  el("signUp").addEventListener("click", async () => {
-    const { error } = await backend.auth.signUp.email({ email: val("email"), password: val("password"), name: val("name") || val("email") });
     if (error) return void (el("authMsg").textContent = authError(error));
     await start();
   });
@@ -69,7 +65,6 @@ function authError(e: { code?: string; status?: number; message?: string }): str
   if (e.status === 0) return "Can't reach the server. Try again.";
   if (e.code === "INVALID_EMAIL_OR_PASSWORD") return "Wrong email or password.";
   if (e.code === "PASSWORD_TOO_SHORT") return "The password is too short.";
-  if (e.code === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL") return "That email already has an account. Sign in instead.";
   return "Sign-in failed. Check the email and password.";
 }
 
@@ -218,9 +213,21 @@ function renderResult(screen: ScreenModel): void {
 }
 
 async function onPublish(): Promise<void> {
+  const draft = el<HTMLTextAreaElement>("draft").value;
+  const btn = el<HTMLButtonElement>("publish");
+  btn.disabled = true;
+  el("pubnote").textContent = "Re-checking the exact text and asking for a receipt...";
   try {
-    const r = await api("/api/publish", { teamId: currentTeam, draft: el<HTMLTextAreaElement>("draft").value });
-    el("pubnote").textContent = String(r.detail);
+    const rc = await api("/api/receipt", { draft });
+    if (rc.verdict !== "CLEAR") {
+      el("pubnote").textContent = `Not published: the server check returned HOLD (${rc.reason}). No receipt was made.`;
+      return;
+    }
+    el("pubnote").textContent = "Publishing through the gateway...";
+    const r = await api("/api/publish", { receiptId: rc.receiptId, draft });
+    el("pubnote").textContent = r.published
+      ? `Published once to the team channel (delivery ${r.deliveryId ?? "recorded"}).`
+      : `Not published: ${r.reason} (refused by the ${r.layer}).`;
   } catch (e) {
     el("pubnote").textContent = e instanceof Error ? e.message : String(e);
   }
