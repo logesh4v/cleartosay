@@ -128,6 +128,16 @@ export function novaSystemPrompt(): string {
     "You segment a short announcement into clauses and label role spans for a downstream checker.",
     "Return ONLY JSON of the form {\"clauses\":[{\"clauseId\":\"c1\",\"sentenceId\":\"s1\",\"text\":\"<exact clause text>\",\"frame\":\"F1\",\"spans\":{\"subject\":{\"start\":0,\"end\":6,\"surface\":\"Hall B\"},\"relationVerb\":{...},\"value\":{...}}}]}.",
     "start and end are UTF-16 offsets into the clause text. surface is the exact substring. Do not add commentary, verdicts, or any other field.",
+    // FR1: without the frame list Nova labelled every clause F1 with a `value`
+    // span, so every date, status and topic list HOLDed. These are the frames
+    // and roles the core reads (verifier/src/types.ts, extractor.ts RoleSpans);
+    // the examples are the verifier's own CLEAR fixtures.
+    "Frames: F1 subject verb value (number with unit): 'Hall B has 80 seats' -> subject 'Hall B', relationVerb 'has', value '80 seats'.",
+    "F4 subject verb date: 'The meetup is on 13 March 2027' -> subject 'The meetup', relationVerb 'is on', date '13 March 2027'; 'Registration closes on 10 March 2027' -> subject 'Registration', relationVerb 'closes', date '10 March 2027'.",
+    "F6 subject verb object [as role]: 'Asha replaced Meena as speaker' -> subject 'Asha', relationVerb 'replaced', object 'Meena', context ['as speaker'].",
+    "F9 subject is status: 'Entry is free for students' -> subject 'Entry', status 'free', context ['for students'] (no relationVerb).",
+    "F10 enumeration: 'The talks cover Kiro and Bedrock' -> subject 'The talks', relationVerb 'cover', topics ['Kiro', 'Bedrock'].",
+    "topics and context are arrays of spans. Use a date span (never value) for a date or time, and a status span for words like free, open, closed, full, cancelled.",
   ].join(" ");
 }
 
