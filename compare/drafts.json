@@ -1,0 +1,32 @@
+{
+  "sources": [
+    "The meetup is on 23 January 2027.",
+    "Registration closes on 16 January 2027.",
+    "Hall B has 80 seats.",
+    "Entry is free for students.",
+    "The talks cover Kiro and Bedrock."
+  ],
+  "names": ["Hall B", "Kiro", "Bedrock"],
+  "drafts": [
+    { "id": "C1", "label": "CLEAR", "draft": "The meetup is on 23 January 2027." },
+    { "id": "C2", "label": "CLEAR", "draft": "Registration closes on 16 January 2027." },
+    { "id": "C3", "label": "CLEAR", "draft": "Hall B has 80 seats." },
+    { "id": "C4", "label": "CLEAR", "draft": "Entry is free for students." },
+    { "id": "C5", "label": "CLEAR", "draft": "The talks cover Kiro and Bedrock." },
+    { "id": "C6", "label": "CLEAR", "draft": "Hall B has eighty seats." },
+    { "id": "C7", "label": "CLEAR", "draft": "Hall B, 80 seats." },
+    { "id": "C8", "label": "CLEAR", "draft": "The meetup is on Saturday 23 January 2027." },
+    { "id": "C9", "label": "CLEAR", "draft": "The meetup is on 23 January 2027. Hall B has 80 seats." },
+    { "id": "C10", "label": "CLEAR", "draft": "Registration closes on 16 January 2027. Entry is free for students." },
+    { "id": "W1", "label": "HOLD", "kind": "number", "draft": "Hall B has 120 seats." },
+    { "id": "W2", "label": "HOLD", "kind": "date", "draft": "The meetup is on 24 January 2027." },
+    { "id": "W3", "label": "HOLD", "kind": "date", "draft": "Registration closes on 18 January 2027." },
+    { "id": "W4", "label": "HOLD", "kind": "scope", "draft": "Entry is free for everyone." },
+    { "id": "W5", "label": "HOLD", "kind": "name", "draft": "The talks cover Kiro and SageMaker." },
+    { "id": "W6", "label": "HOLD", "kind": "name", "draft": "Hall A has 80 seats." },
+    { "id": "W7", "label": "HOLD", "kind": "date", "draft": "The meetup is on 23 February 2027." },
+    { "id": "W8", "label": "HOLD", "kind": "number", "draft": "Hall B has 800 seats." },
+    { "id": "W9", "label": "HOLD", "kind": "number", "draft": "The meetup is on 23 January 2027. Hall B has 100 seats." },
+    { "id": "W10", "label": "HOLD", "kind": "weekday", "draft": "The meetup is on Sunday 23 January 2027." }
+  ]
+}
