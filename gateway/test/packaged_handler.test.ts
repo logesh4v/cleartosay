@@ -283,7 +283,7 @@ test("production cts-check with a clean environment never mints for the fixture 
   const mod = await importFresh(join(prodTask, "handlers.mjs"));
   const before = puts.length;
   // no Postgres store settings: the call errors before any read or mint
-  await assert.rejects(mod.checkHandler({ draft: DRAFT, userToken: "a.b.c" }), /CTS_APP_TEAM_ID is not set/);
+  await assert.rejects(mod.checkHandler({ draft: DRAFT, userToken: "a.b.c", appTeamId: "11111111-2222-4333-8444-555555555555" }), /CTS_DATA_API_URL is not set/);
   assert.equal(puts.length, before, "no PutItem from production without its Postgres store settings");
 });
 

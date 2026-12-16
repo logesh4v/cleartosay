@@ -218,7 +218,7 @@ async function onPublish(): Promise<void> {
   btn.disabled = true;
   el("pubnote").textContent = "Re-checking the exact text and asking for a receipt...";
   try {
-    const rc = await api("/api/receipt", { draft });
+    const rc = await api("/api/receipt", { teamId: currentTeam, draft });
     if (rc.verdict !== "CLEAR") {
       el("pubnote").textContent = `Not published: the server check returned HOLD (${rc.reason}). No receipt was made.`;
       return;

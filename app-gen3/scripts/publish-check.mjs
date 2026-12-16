@@ -54,7 +54,8 @@ if (phase === "setup") {
   const a = await signIn(emailA);
   const b = await signIn(emailB);
   for (const [who, u, draft] of [["A", a, "Hall B has 80 seats."], ["A", a, "Hall B has 120 seats."], ["B", b, "Hall B has 80 seats."]]) {
-    const r = await requestReceipt(t, draft, await u.jwt());
+    const { teamId } = JSON.parse(readFileSync(statePath, "utf8"));
+    const r = await requestReceipt(t, draft, await u.jwt(), teamId);
     log(`direct cts-check ${who} "${draft}"`, { verdict: r.verdict, reason: r.reason, receipt: r.receiptId ? `${r.receiptId.slice(0, 8)}...` : undefined });
   }
 } else if (phase === "public") {
@@ -74,7 +75,7 @@ if (phase === "setup") {
     log(`A /api/check "${draft}"`, { status: r.status, verdict: s?.verdict, headline: s?.headline, reasons: s?.details?.map((d) => d.reason), differing: s?.details?.map((d) => d.differingSlots) });
   }
   // 1. CLEAR -> receipt -> publish once
-  const rc = await post("/api/receipt", a, { draft: "Hall B has 80 seats." });
+  const rc = await post("/api/receipt", a, { teamId, draft: "Hall B has 80 seats." });
   log("A /api/receipt CLEAR draft", { status: rc.status, verdict: rc.body?.verdict, receipt: rc.body?.receiptId });
   const pub = await post("/api/publish", a, { receiptId: rc.body?.receiptId, draft: "Hall B has 80 seats." });
   log("A /api/publish same text", { status: pub.status, ...pub.body });
@@ -82,22 +83,32 @@ if (phase === "setup") {
   log("A /api/publish same receipt again", { status: again.status, ...again.body });
   out.publishedReceipt = rc.body?.receiptId;
   // 2. HOLD post: no receipt
-  const hold = await post("/api/receipt", a, { draft: "Hall B has 120 seats." });
+  const hold = await post("/api/receipt", a, { teamId, draft: "Hall B has 120 seats." });
   log("A /api/receipt HOLD draft", { status: hold.status, ...hold.body });
   // 3. Edited text: receipt for the CLEAR text, publish different text
-  const rc2 = await post("/api/receipt", a, { draft: "Hall B has 80 seats." });
+  const rc2 = await post("/api/receipt", a, { teamId, draft: "Hall B has 80 seats." });
   log("A /api/receipt CLEAR draft (second)", { status: rc2.status, verdict: rc2.body?.verdict, receipt: rc2.body?.receiptId });
   const edited = await post("/api/publish", a, { receiptId: rc2.body?.receiptId, draft: "Hall B has 800 seats." });
   log("A /api/publish edited text", { status: edited.status, ...edited.body });
   out.editedReceipt = rc2.body?.receiptId;
   // 4. Outsider B: RLS shows no team row
-  const rb = await post("/api/receipt", b, { draft: "Hall B has 80 seats." });
+  const rb = await post("/api/receipt", b, { teamId, draft: "Hall B has 80 seats." });
   log("B (not a member) /api/receipt", { status: rb.status, ...rb.body });
+  // 4b. Any team works: B creates its own team in the app and gets a CLEAR
+  // receipt for it (not published, so the receiver keeps one line).
+  const tb = await b.backend.rpc("create_team", { team_name: "Second test team" });
+  const teamB = String(tb.data);
+  await b.backend.from("entities").insert({ team_id: teamB, canonical: "Hall B", proper: true, number: "sg" });
+  await b.backend.from("sources").insert({ team_id: teamB, text: "Hall B has 80 seats." });
+  const rbOwn = await post("/api/receipt", b, { teamId: teamB, draft: "Hall B has 80 seats." });
+  log("B own new team /api/receipt", { teamB, status: rbOwn.status, verdict: rbOwn.body?.verdict, receipt: rbOwn.body?.receiptId ? `${rbOwn.body.receiptId.slice(0, 8)}...` : undefined, reason: rbOwn.body?.reason });
+  const aOnB = await post("/api/receipt", a, { teamId: teamB, draft: "Hall B has 80 seats." });
+  log("A (not in B's team) /api/receipt with B's team id", { status: aOnB.status, ...aOnB.body });
   // 5. A made-up receipt id
   const fake = await post("/api/publish", a, { receiptId: "0".repeat(64), draft: "Hall B has 80 seats." });
   log("A /api/publish made-up receipt", { status: fake.status, ...fake.body });
   // 6. Signed out
-  const anon = await post("/api/receipt", null, { draft: "Hall B has 80 seats." });
+  const anon = await post("/api/receipt", null, { teamId, draft: "Hall B has 80 seats." });
   log("signed-out /api/receipt", { status: anon.status, ...anon.body });
   writeFileSync(statePath, JSON.stringify({ teamId, ...out }));
 } else {

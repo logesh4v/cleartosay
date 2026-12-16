@@ -23,13 +23,13 @@ function fake(replies: Record<string, unknown>, check: unknown = { verdict: "CLE
   return { t, calls, checks };
 }
 
-test("requestReceipt forwards only the draft and the user token, and accepts only a CLEAR with a well-formed receipt id", async () => {
+test("requestReceipt forwards only the draft, the user token and the app team id, and accepts only a CLEAR with a well-formed receipt id", async () => {
   const f = fake({});
-  assert.deepEqual(await requestReceipt(f.t, "Hall B has 80 seats.", "a.b.c"), { verdict: "CLEAR", receiptId: RID });
-  assert.deepEqual(f.checks, [{ draft: "Hall B has 80 seats.", userToken: "a.b.c" }]);
-  assert.deepEqual(await requestReceipt(fake({}, { verdict: "HOLD", reason: "slot number" }).t, "x", "a.b.c"), { verdict: "HOLD", reason: "slot number" });
-  assert.equal((await requestReceipt(fake({}, { verdict: "CLEAR", receiptId: "short" }).t, "x", "a.b.c")).verdict, "HOLD");
-  assert.equal((await requestReceipt(fake({}, null).t, "x", "a.b.c")).verdict, "HOLD");
+  assert.deepEqual(await requestReceipt(f.t, "Hall B has 80 seats.", "a.b.c", "11111111-2222-4333-8444-555555555555"), { verdict: "CLEAR", receiptId: RID });
+  assert.deepEqual(f.checks, [{ draft: "Hall B has 80 seats.", userToken: "a.b.c", appTeamId: "11111111-2222-4333-8444-555555555555" }]);
+  assert.deepEqual(await requestReceipt(fake({}, { verdict: "HOLD", reason: "slot number" }).t, "x", "a.b.c", "11111111-2222-4333-8444-555555555555"), { verdict: "HOLD", reason: "slot number" });
+  assert.equal((await requestReceipt(fake({}, { verdict: "CLEAR", receiptId: "short" }).t, "x", "a.b.c", "11111111-2222-4333-8444-555555555555")).verdict, "HOLD");
+  assert.equal((await requestReceipt(fake({}, null).t, "x", "a.b.c", "11111111-2222-4333-8444-555555555555")).verdict, "HOLD");
 });
 
 test("CLEAR verify then publish in ONE policy session; delivered", async () => {

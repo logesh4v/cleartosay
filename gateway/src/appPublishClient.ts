@@ -27,7 +27,7 @@ export interface CheckReply {
 }
 
 export interface Transports {
-  invokeCheck(payload: { draft: string; userToken: string }): Promise<unknown>;
+  invokeCheck(payload: { draft: string; userToken: string; appTeamId: string }): Promise<unknown>;
   callTool(sessionId: string, name: string, args: Record<string, string>): Promise<unknown>;
   newSessionId?: () => string;
 }
@@ -45,8 +45,8 @@ export interface PublishOutcome {
 
 const RECEIPT = /^[0-9a-f]{64}$/;
 
-export async function requestReceipt(t: Transports, draft: string, userToken: string): Promise<CheckReply> {
-  const r = (await t.invokeCheck({ draft, userToken })) as Record<string, unknown> | null;
+export async function requestReceipt(t: Transports, draft: string, userToken: string, appTeamId: string): Promise<CheckReply> {
+  const r = (await t.invokeCheck({ draft, userToken, appTeamId })) as Record<string, unknown> | null;
   if (r && r.verdict === "CLEAR" && typeof r.receiptId === "string" && RECEIPT.test(r.receiptId)) {
     return { verdict: "CLEAR", receiptId: r.receiptId };
   }

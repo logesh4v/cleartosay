@@ -75,8 +75,8 @@ const extractor: Extractor | AsyncExtractorSource = new NovaExtractor({ region: 
 // per call so a missing setting errors the call instead of the cold start of
 // cts-verify/cts-publish, which share this bundle.
 export async function checkHandler(event: unknown): Promise<unknown> {
-  const { draft, userToken } = parseCheckEvent(event);
-  const sourceStore: SourceStore = new PostgresSourceStore(postgresConfigFromEnv(process.env, TEAM), userToken);
+  const { draft, userToken, appTeamId } = parseCheckEvent(event);
+  const sourceStore: SourceStore = new PostgresSourceStore(postgresConfigFromEnv(process.env, TEAM), userToken, appTeamId);
   const out = await checkDraft({ draft }, { sourceStore, extractor, receiptStore: store, team: TEAM, issuer: ISSUER, now: nowSec });
   logOutcome("check", out.receiptId, out.verdict, out.reason);
   return out;

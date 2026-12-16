@@ -1,0 +1,16 @@
+Runtime Version ARN: arn:aws:lambda:ap-southeast-2::runtime:f68bda84dcd0418d48747f0e789ab9f3930ed72858fdfbf058ff74ab270d8c52
+
+
+2026-12-16T02:33:43.305Z
+dc11dc7c-bc4f-4789-85ff-96d70f3a77b4
+INFO
+{"event":"delivery","receiptId":"6b659f1fdac3524b506de4ce9c687db26b9d784e43847bc7edc9179b97efc1fa","channel":"pgvfjbq37bsnkaf6pndhmsbn3u0pqbvl.lambda-url.ap-southeast-2.on.aws/?team=team-a","chars":20,"at":"2026-12-16T02:33:43.273Z"}
+
+
+Duration: 54.15 ms
+Billed Duration: 201 ms
+Memory Size: 128 MB
+Max Memory Used: 71 MB
+Init Duration: 146.68 ms
+
+

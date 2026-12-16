@@ -11,6 +11,11 @@ export interface CheckEvent {
   // An authentication credential for Postgres RLS (postgresSourceStore.ts),
   // never a team, verdict or hash.
   userToken: string;
+  // The app (Postgres) team the user picked in the app. Not trusted: it only
+  // narrows which team rows are read, and RLS under userToken decides whether
+  // this user may read them at all (a non-member sees no row -> unknown_team).
+  // It never names the gateway tenant, the channel, the issuer or the verdict.
+  appTeamId: string;
 }
 export interface VerifyEvent {
   receiptId: string;
@@ -24,12 +29,12 @@ function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
 
-// Note: cts-check no longer accepts a caller team. The tenant is the
-// server-configured CTS_TEAM (N5), so any team field on the event is ignored
-// here on purpose.
+// Note: cts-check does not accept a caller gateway tenant. The tenant is the
+// server-configured CTS_TEAM (N5), so any `team` field on the event is ignored
+// here on purpose. appTeamId is the app's own team id, checked under RLS.
 export function parseCheckEvent(event: unknown): CheckEvent {
   const e = (event ?? {}) as Record<string, unknown>;
-  return { draft: str(e.draft), userToken: str(e.userToken) };
+  return { draft: str(e.draft), userToken: str(e.userToken), appTeamId: str(e.appTeamId) };
 }
 
 export function parseVerifyEvent(event: unknown): VerifyEvent {

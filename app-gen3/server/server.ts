@@ -5,9 +5,9 @@
 //   GET  /api/config   backend URL + publishable key for the browser client
 //                      (both are meant for clients; RLS protects the data)
 //   POST /api/check    { teamId, draft } with the user's JWT -> CLEAR/HOLD
-//   POST /api/receipt  { draft } with the user's JWT -> invokes the production
-//                      cts-check Lambda, which re-checks the exact text against
-//                      the gateway-bound team (under this user's RLS) and
+//   POST /api/receipt  { teamId, draft } with the user's JWT -> invokes the
+//                      production cts-check Lambda, which re-checks the exact
+//                      text against that team (read under this user's RLS) and
 //                      writes a receipt only on CLEAR
 //   POST /api/publish  { receiptId, draft } with the user's JWT -> AgentCore
 //                      Gateway get_verification + publish_post, as
@@ -117,12 +117,14 @@ async function onReceipt(req: IncomingMessage, res: ServerResponse): Promise<voi
   const jwt = bearer(req);
   if (!jwt) return send(res, 401, { error: "sign in first" });
   const body = await readJson(req);
+  const teamId = body?.teamId;
   const draft = body?.draft;
+  if (typeof teamId !== "string" || !UUID.test(teamId)) return send(res, 400, { error: "teamId must be a team id" });
   if (typeof draft !== "string" || draft.trim().length === 0 || draft.length > MAX_DRAFT) {
     return send(res, 400, { error: `draft must be 1 to ${MAX_DRAFT} characters` });
   }
   const t0 = Date.now();
-  const out = await requestReceipt(await aws(), draft, jwt);
+  const out = await requestReceipt(await aws(), draft, jwt, teamId);
   console.log(JSON.stringify({ at: "receipt", verdict: out.verdict, reason: out.reason, ms: Date.now() - t0 }));
   send(res, 200, { ...out, layer: out.verdict === "CLEAR" ? undefined : "cts-check verifier" });
 }

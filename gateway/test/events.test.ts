@@ -6,9 +6,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseCheckEvent, parseVerifyEvent, parsePublishEvent } from "../src/events.ts";
 
-test("parseCheckEvent reads only draft and the user token, and ignores any caller team (N5)", () => {
-  const parsed = parseCheckEvent({ draft: "Hall B has 80 seats.", userToken: "a.b.c", team: "team-attacker" });
-  assert.deepEqual(parsed, { draft: "Hall B has 80 seats.", userToken: "a.b.c" });
+test("parseCheckEvent reads draft, the user token and the app team id, and ignores any caller gateway tenant (N5)", () => {
+  const parsed = parseCheckEvent({ draft: "Hall B has 80 seats.", userToken: "a.b.c", appTeamId: "t1", team: "team-attacker" });
+  assert.deepEqual(parsed, { draft: "Hall B has 80 seats.", userToken: "a.b.c", appTeamId: "t1" });
   assert.equal("team" in parsed, false);
 });
 
@@ -23,8 +23,8 @@ test("parsePublishEvent reads receiptId and text and ignores any caller channel 
 });
 
 test("missing or wrong-typed fields coerce to empty strings", () => {
-  assert.deepEqual(parseCheckEvent({}), { draft: "", userToken: "" });
-  assert.deepEqual(parseCheckEvent(null), { draft: "", userToken: "" });
+  assert.deepEqual(parseCheckEvent({}), { draft: "", userToken: "", appTeamId: "" });
+  assert.deepEqual(parseCheckEvent(null), { draft: "", userToken: "", appTeamId: "" });
   assert.deepEqual(parseVerifyEvent({ receiptId: 42 }), { receiptId: "" });
   assert.deepEqual(parsePublishEvent({ receiptId: "r1" }), { receiptId: "r1", text: "" });
 });

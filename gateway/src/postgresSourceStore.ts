@@ -8,14 +8,16 @@
 // sees no team row, and loadTeam returns null (cts-check then HOLDs
 // unknown_team). No key that bypasses RLS is used anywhere.
 //
-// WHICH TEAM: the caller never names it (N5). The gateway tenant is the
-// server-set CTS_TEAM ("team-a"); the Postgres team that backs it is the
-// server-set CTS_APP_TEAM_ID. Both are admin configuration on the cts-check
-// function. The destination channel and receipt TTL are admin configuration
+// WHICH TEAM: the caller never names the gateway tenant (N5); that is the
+// server-set CTS_TEAM ("team-a"). The Postgres team is the one the user picked
+// in the app (appTeamId on the cts-check event). It is not trusted: RLS under
+// the user's own JWT decides whether any row of it is visible, so a user can
+// only check against a team they are a member of. The destination channel and receipt TTL are admin configuration
 // too (CTS_CHANNEL, CTS_RECEIPT_TTL); the publish Lambda's host allow-list
 // still guards the channel.
-// shortcut: one Postgres team per gateway tenant; upgrade with the gateway's
-// multi-team change (handlers.ts CTS_TEAM shortcut).
+// shortcut: every app team shares one gateway tenant and one CTS_CHANNEL, so
+// all teams publish to the same receiver; give each team its own channel
+// column when real teams need separate destinations.
 //
 // The row -> verifier mapping (policyFromTeam, approvedSourceInputs) is the
 // app's own, so the app's Check and cts-check judge the same team the same way.
@@ -88,7 +90,6 @@ export async function loadTeamData(
 export interface PostgresStoreConfig {
   api: DataApiConfig;
   tenant: string; // CTS_TEAM, the gateway tenant this function serves
-  appTeamId: string; // CTS_APP_TEAM_ID, the Postgres team that backs it
   channel: string; // CTS_CHANNEL
   ttlSeconds: number; // CTS_RECEIPT_TTL
   fetch?: FetchLike;
@@ -98,14 +99,17 @@ export interface PostgresStoreConfig {
 export class PostgresSourceStore implements SourceStore {
   private readonly cfg: PostgresStoreConfig;
   private readonly userToken: string;
-  constructor(cfg: PostgresStoreConfig, userToken: string) {
+  private readonly appTeamId: string;
+  constructor(cfg: PostgresStoreConfig, userToken: string, appTeamId: string) {
     this.cfg = cfg;
     this.userToken = userToken;
+    this.appTeamId = appTeamId;
   }
 
   async loadTeam(team: string): Promise<TeamContext | null> {
     if (team !== this.cfg.tenant) return null;
-    const data = await loadTeamData(this.cfg.api, this.userToken, this.cfg.appTeamId, {
+    if (!UUID.test(this.appTeamId)) return null;
+    const data = await loadTeamData(this.cfg.api, this.userToken, this.appTeamId, {
       channel: this.cfg.channel,
       ttlSeconds: this.cfg.ttlSeconds,
       fetch: this.cfg.fetch,
@@ -129,11 +133,9 @@ export function postgresConfigFromEnv(env: Record<string, string | undefined>, t
     if (!v) throw new Error(`cts-check: ${k} is not set`);
     return v;
   };
-  const appTeamId = need("CTS_APP_TEAM_ID");
-  if (!UUID.test(appTeamId)) throw new Error("cts-check: CTS_APP_TEAM_ID is not a uuid");
   const ttl = Number(env.CTS_RECEIPT_TTL ?? "3600");
   if (!Number.isInteger(ttl) || ttl < 60 || ttl > 86400) throw new Error("cts-check: CTS_RECEIPT_TTL must be 60..86400");
   const url = need("CTS_DATA_API_URL");
   if (!/^https:\/\//.test(url)) throw new Error("cts-check: CTS_DATA_API_URL must be https");
-  return { api: { url, key: need("CTS_DATA_API_KEY") }, tenant, appTeamId, channel: need("CTS_CHANNEL"), ttlSeconds: ttl };
+  return { api: { url, key: need("CTS_DATA_API_KEY") }, tenant, channel: need("CTS_CHANNEL"), ttlSeconds: ttl };
 }
