@@ -86,6 +86,7 @@ Deploying needs the owner's AWS account: `aws amplifygen3 deploy --prebuilt --en
   `app-gen3/proof/fr1-publish-public.log`, `app-gen3/proof/fr1-publish-receiver.log`.
 - Earlier live gateway and publish runs: `GATEWAY-LIVE-1.md`, `APP-PUBLISH-1.md`.
 - Nova alone vs Nova + code on 20 labelled drafts: `compare/RESULT-1.md`.
+- The same on the 112-case REDTEAM-38 set (64 attacks, 48 correct): `compare/RESULT-64.md`.
 - Attack rounds on the verifier: `REDTEAM-1.md` to `REDTEAM-39.md`.
 - AWS Agent Toolkit Amplify skill, installed and used: `app-gen3/proof/AGENT-TOOLKIT/README.md`.
 - Measured Nova use and price: `app-gen3/proof/COST-1.md`.
@@ -95,6 +96,8 @@ Deploying needs the owner's AWS account: `aws amplifygen3 deploy --prebuilt --en
 - The verifier handles short factual sentences (counts, dates, weekdays, statuses with a
   condition, topic lists, named roles). Long or complex sentences HOLD (`too_complex`). It holds
   some correct drafts: 2 of 10 in `compare/RESULT-1.md`.
+- On the REDTEAM-38 set the code check had 0/64 false CLEAR against Nova alone's 60/64, but
+  held 20 of 48 correct posts with live Nova markings (`compare/RESULT-64.md`).
 - In that 20-draft run Nova 2 Lite alone also made no false CLEAR. The value of the code check
   there is the named reason and the receipt, not a lower error count on easy drafts.
 - The verifier suite is green (`npm test`: 5,894 tests, 0 fail) because 102 accepted results
