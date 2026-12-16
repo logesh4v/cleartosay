@@ -2,7 +2,7 @@
 // Each probe targets a NEW acceptance path (decoration lexer, hashtags,
 // residue, lifecycle graph) with an input the red-team suite does not use.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";

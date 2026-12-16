@@ -2,7 +2,7 @@
 // tiling, explicit implied subject, per-occurrence "only", anchored value
 // grammars and trusted lifecycle metadata. Each test pins one core rule.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";

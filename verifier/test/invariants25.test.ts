@@ -1,7 +1,7 @@
 // Fix round 25 invariants (REDTEAM-25): untyped delimiters and bracketed
 // commands HOLD in both directions; the terminator rule skips only validated
 // declared-proper alias spans.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

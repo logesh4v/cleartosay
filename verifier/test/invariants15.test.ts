@@ -6,7 +6,7 @@
 // controls in both directions (lower-case draft vs exact-case source, and the
 // reverse) with inputs the RT15 suite does not use.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

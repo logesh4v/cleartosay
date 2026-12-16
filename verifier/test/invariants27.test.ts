@@ -3,7 +3,7 @@
 // future construction, never normalised), and the adverb and cannot/can't
 // licensors keep the adverb and the negation as compared parts of the claim.
 // Each fix is tested as the draft and as the source.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

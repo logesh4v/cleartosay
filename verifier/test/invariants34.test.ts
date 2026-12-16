@@ -9,7 +9,7 @@
 //    declared common, with a declared form) HOLDs unless the admin declared
 //    the determiner-led form itself. Subject, object, recipient and topic
 //    items; determiner inside the span or directly before it.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

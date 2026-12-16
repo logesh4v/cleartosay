@@ -4,7 +4,7 @@
 // consumed cue explains one occurrence only; negative modal contractions,
 // "never" and "probably" are licensed as compared slots. Each fix is tested
 // as the draft and as the source.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

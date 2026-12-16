@@ -11,7 +11,7 @@
 // proper name whose determiner-led forms are unapproved, so "The Hall C" and
 // "Our Hall C" HOLD. A policy with no properForms regime at all keeps a
 // determiner as strippable grammar (the regime-gate lock below).
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";

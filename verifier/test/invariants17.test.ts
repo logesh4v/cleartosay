@@ -6,7 +6,7 @@
 // does not use; then the reporter, URL and mixed and/or rules; then a source
 // scan that fails if identity is resolved by position anywhere.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

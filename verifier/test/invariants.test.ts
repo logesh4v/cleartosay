@@ -1,7 +1,7 @@
 // Design-level tests for the REDTEAM-4 invariants. Spans are written by hand
 // here (not through the build.ts stub), so each test pins the core's own rule.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { verify } from "../src/verify.ts";
 import { StubExtractor, withRawOffsets } from "../src/extractor.ts";

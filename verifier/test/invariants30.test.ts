@@ -5,7 +5,7 @@
 // Draft and source must match on every compared field; nothing is reduced to
 // a simpler form; a group the grammar does not accept HOLDs. Each rule is
 // tested as the draft and as the source.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

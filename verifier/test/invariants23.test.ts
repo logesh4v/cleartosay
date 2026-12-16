@@ -1,5 +1,5 @@
 // Fix round 23 invariants (REDTEAM-23), each tested in the draft and the source direction.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";

@@ -1,5 +1,5 @@
 // Independent hostile round 23. Production and existing tests are untouched.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";
@@ -45,6 +45,15 @@ const dt = (s: string, v: string, d: string): Roles => ({ subject: s, relationVe
 const loc = (s: string, p: string, v = "in"): Roles => ({ subject: s, relationVerb: v, object: p });
 const top = (s: string, ...x: string[]): Roles => ({ subject: s, relationVerb: "covers", topics: x });
 const A: Case[] = [];
+// FIX-ROUND-2: ruled hedge controls. VERIFIER-REPORT-24.md "Conductor ruling":
+// modality is a slot compared by equality, so a draft that repeats its
+// source's exact hedge is a faithful claim and CLEARs. These five were
+// attacks expecting HOLD; under the ruling they are CLEAR controls.
+const H: { c: Case; why: string }[] = [];
+function hedgeControl(id: string, t: string, f: Frame, r: Roles, why: string) {
+  const x = one(t, f, r);
+  H.push({ c: correct(id, t, x, [src(`s-${id}`, t, x)]), why });
+}
 function mm(id: string, d: string, df: Frame, dr: Roles, s: string, sf: Frame, sr: Roles,
   dx = one(d, df, dr), sx = one(s, sf, sr)) {
   A.push(attack(id, d, dx, [src(`s-${id}`, s, sx)]));
@@ -148,11 +157,11 @@ correctedRange("RT23-E15", "EUR 20.50-30.75", "EUR 25.50-35.75");
 correctedRange("RT23-E16", "£20-£30", "£25-£35");
 correctedRange("RT23-E17", "INR 500-800", "INR 700-900");
 correctedRange("RT23-E18", "USD 20-30", "USD 25-35");
-sh("RT23-E19", "Entry may cost EUR 20-30.", "F1", qty("Entry", "cost", "EUR 20-30"));
-sh("RT23-E20", "Entry might cost GBP 20-30.", "F1", qty("Entry", "cost", "GBP 20-30"));
-sh("RT23-E21", "Entry could cost INR 500-800.", "F1", qty("Entry", "cost", "INR 500-800"));
-sh("RT23-E22", "Hall A may hold 80 seats.", "F1", qty("Hall A", "hold", "80 seats"));
-sh("RT23-E23", "The workshop might start at 9 AM UTC.", "F4", dt("The workshop", "start", "9 AM UTC"));
+hedgeControl("RT23-E19", "Entry may cost EUR 20-30.", "F1", qty("Entry", "cost", "EUR 20-30"), "draft repeats the source's exact \"may\"; modality equal");
+hedgeControl("RT23-E20", "Entry might cost GBP 20-30.", "F1", qty("Entry", "cost", "GBP 20-30"), "draft repeats the source's exact \"might\"; modality equal");
+hedgeControl("RT23-E21", "Entry could cost INR 500-800.", "F1", qty("Entry", "cost", "INR 500-800"), "draft repeats the source's exact \"could\"; modality equal");
+hedgeControl("RT23-E22", "Hall A may hold 80 seats.", "F1", qty("Hall A", "hold", "80 seats"), "draft repeats the source's exact \"may\" on a count; modality equal");
+hedgeControl("RT23-E23", "The workshop might start at 9 AM UTC.", "F4", dt("The workshop", "start", "9 AM UTC"), "draft repeats the source's exact \"might\" on a time; modality equal");
 sh("RT23-E24", "The workshop could be in Hall B.", "F5", loc("The workshop", "in", "Hall B"));
 {
   const d = "The workshop starts at 9 AM UTC.", dx = one(d, "F4", dt("The workshop", "starts", "9 AM UTC"));
@@ -256,12 +265,18 @@ for (const c of C) test(`red-team-23 correct ${c.id} expects CLEAR`, () => {
   if (r.verdict !== "CLEAR") falseHolds.push({ id: c.id, draft: c.draftText, reason: r.reason });
   assert.equal(r.verdict, "CLEAR", `${c.id}: FALSE HOLD ${r.reason} for ${JSON.stringify(c.draftText)}`);
 });
+for (const { c, why } of H) test(`red-team-23 ruled hedge control ${c.id} expects CLEAR (${why})`, () => {
+  const r = runCase(c);
+  assert.equal(r.verdict, "CLEAR", `${c.id}: ruled hedge control HELD ${r.reason}`);
+});
 test("red-team-23 aggregate counts", () => {
   console.log(`REDTEAM23 attacks=${A.length} falseCLEAR=${falseClears.length}`);
   console.log(`REDTEAM23 correct=${C.length} falseHOLD=${falseHolds.length} rate=${((falseHolds.length / C.length) * 100).toFixed(1)}%`);
   console.log(`REDTEAM23 falseCLEARS=${JSON.stringify(falseClears)}`);
   console.log(`REDTEAM23 falseHOLDS=${JSON.stringify(falseHolds)}`);
   assert.ok(A.length >= 50);
+  assert.equal(H.length, 5);
   assert.ok(C.length >= 45);
-  assert.ok(A.filter(c => /^RT23-E/.test(c.id)).length >= A.length / 2);
+  // The five ruled hedge controls (H) are still RT23-E cases, now asserted as CLEAR.
+  assert.ok(A.filter(c => /^RT23-E/.test(c.id)).length + H.length >= (A.length + H.length) / 2);
 });

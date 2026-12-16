@@ -1,5 +1,5 @@
 // Independent hostile confirmation round 39. Production and existing tests are untouched.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";

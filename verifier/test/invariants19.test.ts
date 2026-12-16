@@ -11,7 +11,7 @@
 //       passes its own case rule; a wrong proper spelling still HOLDs.
 // Then a source scan: no LINK comparison bypasses the network-shape check.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

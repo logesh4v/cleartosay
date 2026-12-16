@@ -4,7 +4,7 @@
 // must HOLD (0 false CLEAR); every control is a true post backed by one approved
 // fact and must CLEAR. Unknown verbs and statuses must still HOLD.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";

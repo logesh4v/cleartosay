@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, defaultPolicy, runCase } from "./build.ts";
 import type { Case } from "./build.ts";

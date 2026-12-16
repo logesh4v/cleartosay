@@ -7,7 +7,7 @@
 // Controls: a single status cue still CLEARs, and a legitimate combined
 // authority phrase of two DISTINCT cues ("Entry is confirmed free.") still
 // CLEARs and still differs from the bare status, exactly as before.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case } from "./build.ts";

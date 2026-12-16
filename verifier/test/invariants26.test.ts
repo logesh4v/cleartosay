@@ -2,7 +2,7 @@
 // an abbreviation validator, per-clause lexical correction markers, licensed
 // base-form "be", and a bracket that splits a glued token. Each fix is tested
 // as the draft and as the source.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

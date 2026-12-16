@@ -4,7 +4,7 @@
 // before any form is normalised away. A subject whose number the noun table
 // does not give is compared by the number its finite verb marks against the
 // source. Each rule is tested as the draft and as the source.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

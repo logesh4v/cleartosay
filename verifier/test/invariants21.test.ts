@@ -3,7 +3,7 @@
 // validated redundant weekday and GMT/UTC compare equal; EUR/GBP whole-surface
 // forms compare within one currency but never across currencies.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";

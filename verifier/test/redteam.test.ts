@@ -1,7 +1,7 @@
 // Independent hostile corpus. This file deliberately adds cases not present in
 // the named, adversarial, or SAMPLE suites. It does not modify production code.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, framing, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";

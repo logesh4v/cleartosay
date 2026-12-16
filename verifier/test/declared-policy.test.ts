@@ -14,7 +14,7 @@
 // files a collector for node:test and a build.ts whose runCase applies the
 // declared policy. No suite file or fixture is edited.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { runCase } from "./build.ts";

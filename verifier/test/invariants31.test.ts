@@ -14,7 +14,7 @@
 //    agreement, compound obligations (will have to, has had to, is going to
 //    have to) and closed active progressive forms are typed; none reduces to
 //    a simpler form.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

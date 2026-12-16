@@ -10,7 +10,7 @@
 //    missing HOLDs. A required connector is fixed by frame and role order, so
 //    it is not compared (the active/passive paraphrase still matches); every
 //    optional connector is a compared slot.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

@@ -2,7 +2,7 @@
 // named cases + coordinate cuts + conflict/supersession/containment) must HOLD.
 // Plus proposal mutators: a corrupted Nova proposal can never produce a CLEAR.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { runCase, cl, ex, defaultPolicy } from "./build.ts";
 import type { Case } from "./build.ts";

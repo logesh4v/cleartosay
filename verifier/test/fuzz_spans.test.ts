@@ -6,7 +6,7 @@
 // New file only. It does not edit or import any red-team test and asserts only
 // against src/ behaviour.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case } from "./build.ts";

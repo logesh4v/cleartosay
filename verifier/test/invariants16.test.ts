@@ -5,7 +5,7 @@
 // date with more than one weekday HOLDs. Controls run in both directions with
 // inputs the RT16 suite does not use, followed by a source scan.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

@@ -10,7 +10,7 @@
 // (2) an unrelated fact about the same subject (a start time) coexists and
 // CLEARs, and (3) a marked correction across the family still retires the older
 // fact so the corrected draft CLEARs, in both directions.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";

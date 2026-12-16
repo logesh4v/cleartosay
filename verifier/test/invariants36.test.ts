@@ -4,7 +4,7 @@
 // directions, a draft/source pair gives the SAME verdict whether the determiner
 // sits inside the proposed span or just outside it, and exact declared forms
 // still CLEAR. A no-regime policy keeps a leading article as plain grammar.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";

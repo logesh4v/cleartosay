@@ -2,7 +2,7 @@
 // >=30 SAMPLE posts. A HOLD-everything verifier fails this suite. Also reports
 // the false-HOLD rate on the SAMPLE corpus.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { runCase } from "./build.ts";
 import { CLEAR_NAMED, ADVERSARIAL } from "./fixtures.ts";

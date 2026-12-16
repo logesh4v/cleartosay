@@ -2,7 +2,7 @@
 // are compared by their exact case-preserving surface (internal capitals too);
 // only the closed common set folds case.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
 import type { Case, SrcSpec } from "./build.ts";

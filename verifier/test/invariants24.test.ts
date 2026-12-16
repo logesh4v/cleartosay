@@ -1,5 +1,5 @@
 // Fix round 24 invariants (REDTEAM-24), each tested in the draft and the source direction.
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";

@@ -8,7 +8,7 @@
 // Then a source scan: the only route from a LINK role to a material location
 // passes materialPhrase.
 
-import { test } from "node:test";
+import { test } from "./known.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cl, ex, runCase, defaultPolicy } from "./build.ts";
