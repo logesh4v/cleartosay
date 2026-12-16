@@ -1,13 +1,17 @@
-// cts-check - the ONE place a receipt is created (B1). It is handed only the
-// draft text. The tenant (team) is the SERVER-configured CTS_TEAM, never a
-// caller input (N5): the caller cannot select another team's approved data or
-// mint a receipt for it. cts-check loads that team's approved sources, policy,
-// channel and TTL itself (SourceStore), gets the Nova markings itself (the
-// injected Extractor), runs the real deterministic verifier (verify.ts), and
-// ONLY on a CLEAR verdict issues one receipt and persists it. No caller passes
-// a verdict, a hash, markings, a team or a channel in as trusted input: the
-// verdict comes from the verifier over server-loaded sources, the hash is the
-// verifier's own draftHash, and the team/channel come from the SourceStore.
+// cts-check - the ONE place a receipt is created (B1). It is handed the draft
+// text and a SourceStore already bound to the caller. The gateway tenant
+// (CTS_TEAM) is server-configured, never a caller input (N5). The app team is
+// the one the user picked in the app (appTeamId on the event, handlers.ts);
+// it is not trusted: the production PostgresSourceStore reads it with the
+// user's own JWT, so Postgres RLS returns no team for a non-member and the
+// check HOLDs unknown_team. cts-check loads that team's approved sources and
+// policy, plus the admin-set channel and TTL (SourceStore), gets the Nova
+// markings itself (the injected Extractor), runs the real deterministic
+// verifier (verify.ts), and ONLY on a CLEAR verdict issues one receipt and
+// persists it. No caller passes a verdict, a hash, markings, a gateway tenant
+// or a channel in as trusted input: the verdict comes from the verifier over
+// server-loaded sources, the hash is the verifier's own draftHash, and the
+// tenant/channel come from server configuration.
 // Among the prepared workload roles only cts-check-role (and the disposable
 // cts-check-d5-role during D5) holds dynamodb:PutItem, so this function is the
 // only application code path that mints a receipt. Account administrators can
@@ -40,7 +44,7 @@ export interface CheckDeps {
   sourceStore: SourceStore;
   extractor: Extractor | AsyncExtractorSource; // the Nova boundary
   receiptStore: ReceiptStore; // among workload roles only cts-check(-d5)-role can PutItem here
-  team: string; // the server-configured tenant (CTS_TEAM); never a caller input
+  team: string; // the server-configured gateway tenant (CTS_TEAM); never a caller input. The app team is chosen inside sourceStore, under RLS
   // R4-B1: the minting function's own identity, compiled into its bundle
   // (handlers.ts "prod", handlersD5.ts "d5"). Never a caller input or env value.
   issuer: Issuer;

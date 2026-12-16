@@ -1,0 +1,52 @@
+$ aws agent-toolkit list-installed-skills   (run 2026-12-16 ~09:10 IST)
+{
+    "skills": [
+        {
+            "agent": "Universal (Codex, Devin, Gemini CLI, OpenCode, Windsurf)",
+            "name": "aws-amplify",
+            "path": "~/.agents/skills/aws-amplify/SKILL.md"
+        },
+        {
+            "agent": "Claude Code",
+            "name": "aws-amplify",
+            "path": "~/.claude/skills/aws-amplify/SKILL.md"
+        },
+        {
+            "agent": "Kiro",
+            "name": "aws-amplify",
+            "path": "~/.kiro/skills/aws-amplify/SKILL.md"
+        }
+    ]
+}
+
+
+$ aws agent-toolkit check-skill-updates
+{
+    "skills": []
+}
+
+$ ls -la ~/.kiro/skills/ ~/.kiro/skills/aws-amplify/   (mtimes are local IST)
+~/.kiro/skills/:
+total 0
+drwxr-xr-x@  6 logesh  staff   192 Dec  8 04:13 .
+drwx------@ 32 logesh  staff  1024 Nov 24 01:32 ..
+-rw-------@  1 logesh  staff     0 Dec  8 04:13 .aws-cli-skills.lock
+drwxr-xr-x@  5 logesh  staff   160 Dec  8 04:13 aws-amplify
+
+~/.kiro/skills/aws-amplify/:
+total 32
+drwxr-xr-x@   5 logesh  staff    160 Dec  8 04:13 .
+drwxr-xr-x@   6 logesh  staff    192 Dec  8 04:13 ..
+-rw-r--r--@   1 logesh  staff     18 Dec  8 04:13 .aws-skill-metadata
+-rw-r--r--@   1 logesh  staff  11652 Dec  8 04:13 SKILL.md
+drwxr-xr-x@ 100 logesh  staff   3200 Dec  8 04:13 references
+
+$ cat ~/.kiro/skills/aws-amplify/.aws-skill-metadata
+{"version": "v3"}
+
+$ head -3 ~/.kiro/skills/aws-amplify/SKILL.md; shasum -a 256 SKILL.md; ls references | wc -l
+---
+name: aws-amplify
+description: >-
+14ff3d0279a0b3cd783ef6f13881cd97fbfe05a9ff7fe2bf0679a6974cfff551  ~/.kiro/skills/aws-amplify/SKILL.md
+      98

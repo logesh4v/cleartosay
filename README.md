@@ -87,6 +87,8 @@ Deploying needs the owner's AWS account: `aws amplifygen3 deploy --prebuilt --en
 - Earlier live gateway and publish runs: `GATEWAY-LIVE-1.md`, `APP-PUBLISH-1.md`.
 - Nova alone vs Nova + code on 20 labelled drafts: `compare/RESULT-1.md`.
 - Attack rounds on the verifier: `REDTEAM-1.md` to `REDTEAM-39.md`.
+- AWS Agent Toolkit Amplify skill, installed and used: `app-gen3/proof/AGENT-TOOLKIT/README.md`.
+- Measured Nova use and price: `app-gen3/proof/COST-1.md`.
 
 ## Honest limits
 
@@ -95,8 +97,10 @@ Deploying needs the owner's AWS account: `aws amplifygen3 deploy --prebuilt --en
   some correct drafts: 2 of 10 in `compare/RESULT-1.md`.
 - In that 20-draft run Nova 2 Lite alone also made no false CLEAR. The value of the code check
   there is the named reason and the receipt, not a lower error count on easy drafts.
-- The verifier suite has 107 known failing tests, settled or ruled cases kept as records
-  (`VERIFIER-REPORT-40.md`, line 47). They are not yet marked as expected.
+- The verifier suite is green (`npm test`: 5,894 tests, 0 fail) because 102 accepted results
+  are marked as expected (`# TODO`) in `verifier/test/known.ts`, each with a one-line reason.
+  Most are correct drafts the verifier holds (false HOLDs). The five ruled hedge repeats
+  (RT23-E19..E23) are explicit CLEAR controls.
 - All app teams share one gateway tenant and one shared synthetic test receiver, not a real
   social network or a per-team destination. `/api/publish` does not yet bind the caller to the
   receipt's team; the receipt itself is single-use and bound to the text hash.

@@ -1,3 +1,6 @@
+> **History (Gen 2 pass).** Superseded for the submission by `app-gen3/proof/AGENT-TOOLKIT/README.md`,
+> which shows the official skill installed through `aws agent-toolkit` and read during the Gen 3 build.
+
 # AGENT-TOOLKIT-PROOF — aws-amplify skill applied to `app/`
 
 - **Skill id:** `aws/agent-toolkit-for-aws/aws-amplify` (provider `skillsh`)
