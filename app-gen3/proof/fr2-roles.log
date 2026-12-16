@@ -1,0 +1,8 @@
+2026-12-16T03:14:58.308Z A owner adds name and source {"teamId":"d8f888c0-1578-4e3f-bbf5-28fcb6c7b59f","entityOk":true,"sourceOk":true}
+2026-12-16T03:15:15.116Z B as author {"rolesSeenInTeam":["owner","author"],"readSources":1,"insertSource":"refused WRITE_CONFLICT","insertName":"refused WRITE_CONFLICT","deleteSourceRows":0,"sourcesAfter":["Hall B has 80 seats."],"check":{"status":200,"verdict":"CLEAR"}}
+2026-12-16T03:15:24.638Z B as approver {"rolesSeenInTeam":["owner","approver"],"readSources":1,"insertSource":"refused WRITE_CONFLICT","insertName":"refused WRITE_CONFLICT","deleteSourceRows":0,"sourcesAfter":["Hall B has 80 seats."],"check":{"status":200,"verdict":"CLEAR"}}
+2026-12-16T03:15:34.527Z B as admin {"rolesSeenInTeam":["owner","admin"],"readSources":1,"insertSource":"allowed","insertName":"allowed","deleteSourceRows":1,"sourcesAfter":["Hall B has 81 seats. (admin)"],"check":{"status":200,"verdict":"HOLD"}}
+2026-12-16T03:16:09.754Z B direct take_check_quota until refused {"okCalls":97,"then":"account_daily_limit"}
+2026-12-16T03:16:10.520Z B /api/check after the daily limit {"status":429,"quota":"account_daily_limit","error":"This account has used its 100 checks for today (UTC). Try again tomorrow."}
+2026-12-16T03:16:24.867Z A /api/check with the monthly cap full {"status":429,"quota":"monthly_nova_cap","error":"The app has reached its monthly Amazon Nova call cap. Checks are paused until next month."}
+2026-12-16T03:16:33.673Z A /api/check after the counter is restored {"status":200,"verdict":"HOLD"}

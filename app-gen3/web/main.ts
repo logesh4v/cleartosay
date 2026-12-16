@@ -19,6 +19,10 @@ type Backend = ReturnType<typeof createClient>;
 let backend: Backend;
 let teams: { id: string; name: string }[] = [];
 let currentTeam = "";
+// The caller's role per team. Only owner/admin may add or remove sources and
+// names; RLS enforces it (migration 20261216090000), the page only hides the controls.
+let roles: Record<string, string> = {};
+const canEdit = () => roles[currentTeam] === "owner" || roles[currentTeam] === "admin";
 
 const esc = (s: unknown) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
@@ -69,9 +73,11 @@ function authError(e: { code?: string; status?: number; message?: string }): str
 }
 
 // ---- signed in -----------------------------------------------------------
-async function loadTeams(): Promise<void> {
+async function loadTeams(userId: string): Promise<void> {
   const { data, error } = await backend.from("teams").select("id, name").order("created_at");
   teams = error ? [] : (data as { id: string; name: string }[]);
+  const m = await backend.from("memberships").select("team_id, role").eq("user_id", userId);
+  roles = Object.fromEntries(((m.data ?? []) as { team_id: string; role: string }[]).map((r) => [r.team_id, r.role]));
   if (!teams.some((t) => t.id === currentTeam)) currentTeam = teams[0]?.id ?? "";
 }
 
@@ -93,18 +99,23 @@ function renderShell(email: string): void {
       <section class="panel">
         <h2>Admin &mdash; approved sources</h2>
         <div id="sources"></div>
+        <p id="roleNote" class="muted"></p>
+        <div class="adminOnly">
         <label for="newSource">Add a source (pasted text)</label>
         <textarea id="newSource" placeholder="e.g. Hall B has 80 seats."></textarea>
         <label><input type="checkbox" id="isCorrection" /> this is a correction</label>
         <button id="addSource">Approve source</button>
+        </div>
         <h2 style="margin-top:16px">Names</h2>
         <div id="entities"></div>
+        <div class="adminOnly">
         <label for="newName">Declare a name</label>
         <input type="text" id="newName" placeholder="e.g. Hall B" />
         <label><input type="checkbox" id="isProper" checked /> proper name (not an ordinary word)</label>
         <label for="number">Singular or plural</label>
         <select id="number"><option value="sg">singular</option><option value="pl">plural</option><option value="">not set</option></select>
         <p><button id="addName">Save name</button></p>
+        </div>
         <p id="adminMsg" class="err"></p>
       </section>
       <section class="panel">
@@ -122,13 +133,20 @@ function renderShell(email: string): void {
   el("createTeam").addEventListener("click", onCreateTeam);
   if (!teams.length) return;
   el<HTMLSelectElement>("team").value = currentTeam;
-  el("team").addEventListener("change", (e) => { currentTeam = (e.target as HTMLSelectElement).value; el("result").innerHTML = ""; void renderTeamData(); });
+  el("team").addEventListener("change", (e) => { currentTeam = (e.target as HTMLSelectElement).value; el("result").innerHTML = ""; applyRole(); void renderTeamData(); });
+  applyRole();
   el("addSource").addEventListener("click", onAddSource);
   el("addName").addEventListener("click", onAddName);
   el("fillClear").addEventListener("click", () => { el<HTMLTextAreaElement>("draft").value = DRAFT_CLEAR; });
   el("fillHold").addEventListener("click", () => { el<HTMLTextAreaElement>("draft").value = DRAFT_HOLD; });
   el("check").addEventListener("click", onCheck);
   void renderTeamData();
+}
+
+function applyRole(): void {
+  const edit = canEdit();
+  document.querySelectorAll<HTMLElement>(".adminOnly").forEach((n) => { n.style.display = edit ? "" : "none"; });
+  el("roleNote").textContent = edit ? "" : `Your role here is ${roles[currentTeam] ?? "member"}: only an owner or admin can add or remove sources and names.`;
 }
 
 async function renderTeamData(): Promise<void> {
@@ -226,7 +244,7 @@ async function onPublish(): Promise<void> {
     el("pubnote").textContent = "Publishing through the gateway...";
     const r = await api("/api/publish", { receiptId: rc.receiptId, draft });
     el("pubnote").textContent = r.published
-      ? `Published once to the team channel (delivery ${r.deliveryId ?? "recorded"}).`
+      ? `Published once to the shared test receiver (delivery ${r.deliveryId ?? "recorded"}).`
       : `Not published: ${r.reason} (refused by the ${r.layer}).`;
   } catch (e) {
     el("pubnote").textContent = e instanceof Error ? e.message : String(e);
@@ -237,7 +255,7 @@ async function refresh(): Promise<void> {
   const { data } = await backend.auth.getSession();
   const user = data.session?.user;
   if (!user) return renderSignedOut();
-  await loadTeams();
+  await loadTeams(user.id);
   renderShell(user.email ?? "signed in");
 }
 

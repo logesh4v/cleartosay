@@ -51,6 +51,21 @@ browser --JWT--> Amplify Gen 3 app (Node /api server, managed sign-in, managed P
   for the `cts-agent-invoker` role. `cts-publish` then checks the text hash, marks the receipt used
   atomically and delivers to the receipt's own channel. Each refusal in the app names its layer.
 
+## Roles and limits for judges
+
+- **Roles** (migration `app-gen3/migrations/20261216090000_admin_only_source_edits.sql`): only a
+  team's owner or admin can add or remove approved sources and names. Approvers and authors can
+  read them and check drafts. Row level security enforces this; the page also hides the
+  controls. Live proof: `app-gen3/proof/fr2-roles.log`.
+- **Check quota and Nova cap** (migration `app-gen3/migrations/20261216091000_check_quota.sql`,
+  `takeQuota` in `app-gen3/server/server.ts`): before every `/api/check` and `/api/receipt` the
+  server spends one check from the caller's quota. Each account gets 100 checks per UTC day, and
+  the whole app gets 3,000 Nova calls per calendar month (one call for the draft plus one per
+  team source, counted by the database). Past either limit the server answers 429 and Nova is
+  not called. At the measured average of about $0.0005 per call (`app-gen3/proof/COST-1.md`) the
+  cap holds Nova near $1.50 a month. If the cap is reached during judging, the recorded proof logs
+  in `app-gen3/proof/` show the same flow.
+
 ## Run it locally
 
 Node 22.18 or later.
@@ -82,8 +97,10 @@ Deploying needs the owner's AWS account: `aws amplifygen3 deploy --prebuilt --en
   there is the named reason and the receipt, not a lower error count on easy drafts.
 - The verifier suite has 107 known failing tests, settled or ruled cases kept as records
   (`VERIFIER-REPORT-40.md`, line 47). They are not yet marked as expected.
-- All app teams share one gateway tenant and one delivery channel (a test receiver, not a real
-  social network). Team roles (owner, admin, approver, author) are stored but not enforced.
+- All app teams share one gateway tenant and one shared synthetic test receiver, not a real
+  social network or a per-team destination. `/api/publish` does not yet bind the caller to the
+  receipt's team; the receipt itself is single-use and bound to the text hash.
+- The approver role is read-only today; there is no separate approval step.
 - There is no invite or join flow in the page; an admin adds accounts and memberships with the
   Amplify CLI.
-- No rate limit or budget alarm yet. The repo is local only (no public remote yet).
+- No AWS Budgets alarm; the Nova cap above is the cost control. The repo is local only (no public remote yet).

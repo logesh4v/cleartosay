@@ -91,6 +91,32 @@ async function loadTeamAsUser(jwt: string, teamId: string): Promise<TeamData | n
   return loadTeamData(env, jwt, teamId, { channel: "app-check", ttlSeconds: 3600 });
 }
 
+// FIX-ROUND-2 (M5): spend one check from the caller's quota BEFORE any Nova
+// call. The database function (migration 20261216091000) checks membership,
+// counts the Nova calls this check will make (draft + each source), and
+// enforces 100 checks per account per UTC day and 3000 Nova calls per month.
+// Anything other than "ok" (including an error) means Nova is not called.
+type Quota = "ok" | "not_member" | "account_daily_limit" | "monthly_nova_cap" | "sign_in" | "error";
+async function takeQuota(jwt: string, teamId: string): Promise<Quota> {
+  const env = backendEnv();
+  if (!env) return "error";
+  const r = await fetch(`${env.url.replace(/\/$/, "")}/rest/rpc/take_check_quota`, {
+    method: "POST",
+    headers: { apikey: env.key, authorization: `Bearer ${jwt}`, "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ team: teamId }),
+  });
+  if (!r.ok) return r.status === 401 ? "sign_in" : "error";
+  const v = await r.json().catch(() => null);
+  return v === "ok" || v === "not_member" || v === "account_daily_limit" || v === "monthly_nova_cap" || v === "sign_in" ? v : "error";
+}
+
+const QUOTA_MESSAGE: Record<string, string> = {
+  account_daily_limit: "This account has used its 100 checks for today (UTC). Try again tomorrow.",
+  monthly_nova_cap: "The app has reached its monthly Amazon Nova call cap. Checks are paused until next month.",
+  sign_in: "sign in first",
+  error: "The usage check failed, so no check was run. Try again.",
+};
+
 async function onCheck(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const jwt = bearer(req);
   if (!jwt) return send(res, 401, { error: "sign in first" });
@@ -102,6 +128,12 @@ async function onCheck(req: IncomingMessage, res: ServerResponse): Promise<void>
     return send(res, 400, { error: `draft must be 1 to ${MAX_DRAFT} characters` });
   }
   const t0 = Date.now();
+  const quota = await takeQuota(jwt, teamId);
+  if (quota === "not_member") return send(res, 200, { screen: unknownTeamScreen(), model: NOVA_MODEL_ID, ms: Date.now() - t0 });
+  if (quota !== "ok") {
+    console.log(JSON.stringify({ at: "check", refused: quota }));
+    return send(res, quota === "sign_in" ? 401 : quota === "error" ? 503 : 429, { error: QUOTA_MESSAGE[quota], quota });
+  }
   const team = await loadTeamAsUser(jwt, teamId);
   if (!team) return send(res, 200, { screen: unknownTeamScreen(), model: NOVA_MODEL_ID, ms: Date.now() - t0 });
   const store = new TeamStore([team]);
@@ -124,6 +156,12 @@ async function onReceipt(req: IncomingMessage, res: ServerResponse): Promise<voi
     return send(res, 400, { error: `draft must be 1 to ${MAX_DRAFT} characters` });
   }
   const t0 = Date.now();
+  const quota = await takeQuota(jwt, teamId);
+  if (quota === "not_member") return send(res, 200, { verdict: "HOLD", reason: "unknown_team", layer: "membership check" });
+  if (quota !== "ok") {
+    console.log(JSON.stringify({ at: "receipt", refused: quota }));
+    return send(res, quota === "sign_in" ? 401 : quota === "error" ? 503 : 429, { error: QUOTA_MESSAGE[quota], quota });
+  }
   const out = await requestReceipt(await aws(), draft, jwt, teamId);
   console.log(JSON.stringify({ at: "receipt", verdict: out.verdict, reason: out.reason, ms: Date.now() - t0 }));
   send(res, 200, { ...out, layer: out.verdict === "CLEAR" ? undefined : "cts-check verifier" });
