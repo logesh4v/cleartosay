@@ -118,6 +118,96 @@ test("span repair: a wrong start moves only to a unique occurrence; a repeated o
   assert.deepEqual(c.spans!.value, { start: 11, end: 19, surface: "80 seats" });
 });
 
+// Recorded live Converse reply, 2026-12-23, for the three-fact draft below. The
+// first clause is 32 characters long, but Nova put the date span at {17, 33}
+// (one past the end) and the subject at {0, 11}. String.slice clamps 33 to 32,
+// so before the fix the slice equalled the surface, the span was kept, and the
+// core rejected it out of bounds: HOLD "role span" on a correct draft.
+const THREE = "The meetup is on 23 January 2027. Hall B has 80 seats. Entry is free for students.";
+const LIVE_THREE = '```json { "clauses": [ { "clauseId": "c1", "sentenceId": "s1", "text": "The meetup is on 23 January 2027", "frame": "F4", "spans": { "subject": { "start": 0, "end": 11, "surface": "The meetup" }, "relationVerb": { "start": 12, "end": 16, "surface": "is on" }, "date": { "start": 17, "end": 33, "surface": "23 January 2027" } } }, { "clauseId": "c2", "sentenceId": "s1", "text": "Hall B has 80 seats", "frame": "F1", "spans": { "subject": { "start": 0, "end": 6, "surface": "Hall B" }, "relationVerb": { "start": 7, "end": 10, "surface": "has" }, "value": { "start": 11, "end": 17, "surface": "80 seats" } } }, { "clauseId": "c3", "sentenceId": "s1", "text": "Entry is free for students", "frame": "F9", "spans": { "subject": { "start": 0, "end": 5, "surface": "Entry" }, "status": { "start": 6, "end": 10, "surface": "free" }, "context": [ { "start": 11, "end": 21, "surface": "for students" } ] } } ] } ```';
+
+test("span repair: an end past the clause text is not kept just because slice() clamps it (live date {17, 33} on 32 characters)", () => {
+  const c = parseNovaExtraction(LIVE_THREE, THREE).clauses[0];
+  assert.equal(c.text.length, 32);
+  assert.deepEqual(c.spans!.date, { start: 17, end: 32, surface: "23 January 2027" });
+  assert.deepEqual(c.spans!.subject, { start: 0, end: 10, surface: "The meetup" });
+  assert.deepEqual(c.spans!.relationVerb, { start: 11, end: 16, surface: "is on" });
+  // A surface that is not in the text still stays as sent, for the core to reject.
+  const bad = JSON.stringify({ clauses: [{ clauseId: "c1", sentenceId: "s1", text: "Hall B has 80 seats", frame: "F1", spans: { value: { start: 11, end: 40, surface: "90 seats" } } }] });
+  assert.deepEqual(parseNovaExtraction(bad, "Hall B has 80 seats.").clauses[0].spans!.value, { start: 11, end: 40, surface: "90 seats" });
+});
+
+test("span repair end to end: the live three-fact reply now CLEARs against its three sources; a wrong date still HOLDs on the date", async () => {
+  const { verify } = await import("../../verifier/src/verify.ts");
+  const { defaultPolicy } = await import("../../verifier/test/build.ts");
+  const src = (text: string, frame: string, spans: object) =>
+    "```json\n" + JSON.stringify({ clauses: [{ clauseId: "c1", sentenceId: "s1", text: text.replace(/\.$/, ""), frame, spans }] }) + "\n```";
+  const S_DATE = "The meetup is on 23 January 2027.";
+  const S_SEATS = "Hall B has 80 seats.";
+  const S_FREE = "Entry is free for students.";
+  const WRONG = "The meetup is on 24 January 2027. Hall B has 80 seats. Entry is free for students.";
+  const replies: Record<string, string> = {
+    [THREE]: LIVE_THREE,
+    [WRONG]: LIVE_THREE.replace('"23 January 2027"', '"24 January 2027"').replace('"The meetup is on 23 January 2027"', '"The meetup is on 24 January 2027"'),
+    [S_DATE]: src(S_DATE, "F4", { subject: { start: 0, end: 10, surface: "The meetup" }, relationVerb: { start: 11, end: 16, surface: "is on" }, date: { start: 17, end: 32, surface: "23 January 2027" } }),
+    [S_SEATS]: src(S_SEATS, "F1", { subject: { start: 0, end: 6, surface: "Hall B" }, relationVerb: { start: 7, end: 10, surface: "has" }, value: { start: 11, end: 19, surface: "80 seats" } }),
+    [S_FREE]: src(S_FREE, "F9", { subject: { start: 0, end: 5, surface: "Entry" }, status: { start: 9, end: 13, surface: "free" }, context: [{ start: 14, end: 26, surface: "for students" }] }),
+  };
+  const nova = new NovaExtractor({ converse: async (t) => replies[t.trim()] ?? "" });
+  const sources = [S_DATE, S_SEATS, S_FREE].map((text, i) => ({ sourceId: `s${i + 1}`, eventId: "E_MAR", approvedAt: "2026-12-01T00:00:00.000Z", text }));
+  const run = async (draft: string) =>
+    verify({ draft, eventId: "E_MAR", sources, policy: defaultPolicy() }, await nova.prepare([draft, ...sources.map((s) => s.text)]));
+  const ok = await run(THREE);
+  assert.equal(ok.verdict, "CLEAR", `reason ${ok.reason}`);
+  const held = await run(WRONG);
+  assert.equal(held.verdict, "HOLD");
+  assert.equal(held.reason, "slot date");
+});
+
+// Recorded live reply, 2026-12-23, for the source "Entry is free for students.":
+// the context span names only "students" (and both offsets are off by a few).
+const SRC_FREE = "Entry is free for students.";
+const LIVE_SRC_FREE = '```json { "clauses": [ { "clauseId": "c1", "sentenceId": "s1", "text": "Entry is free for students.", "frame": "F9", "spans": { "subject": { "start": 0, "end": 5, "surface": "Entry" }, "status": { "start": 7, "end": 11, "surface": "free" }, "context": [ { "start": 15, "end": 23, "surface": "students" } ] } } ] } ```';
+
+test("context repair: a condition span right after its preposition is widened to include it", () => {
+  const c = parseNovaExtraction(LIVE_SRC_FREE, SRC_FREE).clauses[0];
+  assert.deepEqual(c.spans!.status, { start: 9, end: 13, surface: "free" });
+  assert.deepEqual(c.spans!.context, [{ start: 14, end: 26, surface: "for students" }]);
+  const mk = (text: string, spans: object) => JSON.stringify({ clauses: [{ clauseId: "c1", sentenceId: "s1", text, frame: "F9", spans }] });
+  // already includes the preposition: unchanged
+  const full = parseNovaExtraction(mk("Entry is free for students", { subject: { start: 0, end: 5, surface: "Entry" }, status: { start: 9, end: 13, surface: "free" }, context: [{ start: 14, end: 26, surface: "for students" }] }), "Entry is free for students.").clauses[0];
+  assert.deepEqual(full.spans!.context, [{ start: 14, end: 26, surface: "for students" }]);
+  // the word before is not a preposition: unchanged
+  const all = parseNovaExtraction(mk("Entry is free for all students", { subject: { start: 0, end: 5, surface: "Entry" }, status: { start: 9, end: 13, surface: "free" }, context: [{ start: 22, end: 30, surface: "students" }] }), "Entry is free for all students.").clauses[0];
+  assert.deepEqual(all.spans!.context, [{ start: 22, end: 30, surface: "students" }]);
+  // the preposition is inside another span: unchanged
+  const taken = parseNovaExtraction(mk("Entry is free for students", { subject: { start: 0, end: 5, surface: "Entry" }, status: { start: 9, end: 17, surface: "free for" }, context: [{ start: 18, end: 26, surface: "students" }] }), "Entry is free for students.").clauses[0];
+  assert.deepEqual(taken.spans!.context, [{ start: 18, end: 26, surface: "students" }]);
+});
+
+test("context repair end to end: draft 'for students' CLEARs against the live 'students' source marking; 'for everyone' and 'with students' still HOLD on the condition", async () => {
+  const { verify } = await import("../../verifier/src/verify.ts");
+  const { defaultPolicy } = await import("../../verifier/test/build.ts");
+  const draftReply = (text: string, ctx: string) => JSON.stringify({ clauses: [{ clauseId: "c1", sentenceId: "s1", text, frame: "F9", spans: { subject: { start: 0, end: 5, surface: "Entry" }, status: { start: 9, end: 13, surface: "free" }, context: [{ start: text.indexOf(ctx), end: text.indexOf(ctx) + ctx.length, surface: ctx }] } }] });
+  const replies: Record<string, string> = {
+    [SRC_FREE]: LIVE_SRC_FREE,
+    "Entry is free for students": draftReply("Entry is free for students", "for students"),
+    "Entry is free for everyone": draftReply("Entry is free for everyone", "for everyone"),
+    "Entry is free with students": draftReply("Entry is free with students", "with students"),
+  };
+  const nova = new NovaExtractor({ converse: async (t) => replies[t.trim()] ?? "" });
+  const source = { sourceId: "s1", eventId: "E_MAR", approvedAt: "2026-12-01T00:00:00.000Z", text: SRC_FREE };
+  const run = async (draft: string) =>
+    verify({ draft, eventId: "E_MAR", sources: [source], policy: defaultPolicy() }, await nova.prepare([draft, source.text]));
+  const ok = await run("Entry is free for students");
+  assert.equal(ok.verdict, "CLEAR", `reason ${ok.reason}`);
+  for (const wrong of ["Entry is free for everyone", "Entry is free with students"]) {
+    const r = await run(wrong);
+    assert.equal(r.verdict, "HOLD", wrong);
+    assert.equal(r.reason, "slot context", wrong);
+  }
+});
+
 test("span repair end to end: live '120 seats' vs source '80 seats' now HOLDs on the number, not on the span; the CLEAR control stays CLEAR", async () => {
   const { verify } = await import("../../verifier/src/verify.ts");
   const { defaultPolicy } = await import("../../verifier/test/build.ts");

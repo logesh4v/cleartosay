@@ -16,7 +16,7 @@ Source map (claim -> file):
 - 39 rounds; round 38 0 false CLEAR / 64 attacks, 0 false HOLD / 48: REDTEAM-38.md line 7
 - Round 39 false CLEAR "Entry is free." closed: REDTEAM-39.md line 9
 - 5,894 tests green, 102 marked expected, 5 hedge CLEAR controls: verifier/test/known.ts; FIX-ROUND-2.md step 4
-- Gateway 137 tests pass: FIX-ROUND-1.md (npm test in gateway/)
+- Gateway 141 tests pass: FIX-ROUND-3.md (npm test in gateway/)
 - 20-draft comparison, 0/0 false CLEAR, 1 vs 2 false HOLD: compare/RESULT-1.md, compare/results-1.jsonl
 - Nova prompt lesson (every date HOLD before the frame list): FIX-ROUND-1.md step 2; commit 0fab888
 - 64-attack run: 60/64 vs 0/64 false CLEAR, 0/48 vs 20/48 false HOLD: compare/RESULT-64.md, compare/results-64.jsonl
@@ -60,7 +60,7 @@ The app runs on AWS Amplify Gen 3 in Sydney: hosting, managed sign-in and manage
 
 ## What testing found
 
-The verifier went through 39 rounds of hostile attack testing. Round 38 recorded 0 false CLEARs across 64 attacks and 0 false HOLDs on 48 correct posts. Round 39 found one false CLEAR, "Entry is free." clearing against two conflicting sources, and that is closed. The suite runs 5,894 tests and is green. 102 of them are accepted known results marked as expected, most of them correct drafts that the checker still holds, and five drafts that repeat their source's exact "may" or "might" are explicit CLEAR controls. The gateway suite has 137 tests, all passing.
+The verifier went through 39 rounds of hostile attack testing. Round 38 recorded 0 false CLEARs across 64 attacks and 0 false HOLDs on 48 correct posts. Round 39 found one false CLEAR, "Entry is free." clearing against two conflicting sources, and that is closed. The suite runs 5,894 tests and is green. 102 of them are accepted known results marked as expected, most of them correct drafts that the checker still holds, and five drafts that repeat their source's exact "may" or "might" are explicit CLEAR controls. The gateway suite has 141 tests, all passing.
 
 I also measured the model alone against the model plus the code check, on 20 labelled drafts for a college cloud club meetup. On these plain drafts, Nova alone made no false CLEAR, and neither did the code check. The code check held 2 correct drafts and Nova alone held 1. The difference is in what you get back: the code names the exact slot for each HOLD, and only its CLEAR can mint a receipt. On the harder round-38 attack set, 64 drafts that double or drop one word against their source, Nova alone cleared 60 and the code check cleared none, but the code also held 20 of 48 correct posts when it used live Nova markings.
 

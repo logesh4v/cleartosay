@@ -1,0 +1,253 @@
+{
+ "capturedAt": "2026-12-23T14:43:44.149Z",
+ "site": "https://preview-h2hs--cleartosay.amplify.app",
+ "model": "global.amazon.nova-2-lite-v1:0",
+ "team": "Cloud Club - Build Day 2027",
+ "sources": [
+  "The meetup is on 23 January 2027.",
+  "Registration closes on 16 January 2027.",
+  "Hall B has 80 seats.",
+  "Entry is free for students.",
+  "The talks cover Kiro and Bedrock."
+ ],
+ "names": [
+  "Hall B",
+  "Kiro",
+  "Bedrock"
+ ],
+ "examples": [
+  {
+   "label": "Correct fact",
+   "draft": "Hall B has 80 seats.",
+   "ms": 2230,
+   "screen": {
+    "verdict": "CLEAR",
+    "facts": [
+     {
+      "clauseId": "c1",
+      "text": "Hall B has 80 seats",
+      "slots": {
+       "subject": "Hall B",
+       "relation": "CAPACITY",
+       "value": "80/1 seat"
+      },
+      "sourceId": "afd7fbe6-1205-4266-a194-5799c9e5f042",
+      "sourceLine": "Hall B has 80 seats."
+     }
+    ],
+    "framing": [],
+    "sources": [
+     {
+      "sourceId": "3fa2697b-3d34-4ae4-a2fa-c1c4381d86d3",
+      "text": "The meetup is on 23 January 2027."
+     },
+     {
+      "sourceId": "2a8293e1-6db3-4865-aee9-d10234b0fc3b",
+      "text": "Registration closes on 16 January 2027."
+     },
+     {
+      "sourceId": "afd7fbe6-1205-4266-a194-5799c9e5f042",
+      "text": "Hall B has 80 seats."
+     },
+     {
+      "sourceId": "440d1cd4-1009-40d2-ac1a-84e7f9b5b7e2",
+      "text": "Entry is free for students."
+     },
+     {
+      "sourceId": "a01fa6ae-b71d-4b48-83a6-43fcffe421b1",
+      "text": "The talks cover Kiro and Bedrock."
+     }
+    ]
+   }
+  },
+  {
+   "label": "Wrong number",
+   "draft": "Hall B has 120 seats.",
+   "ms": 1413,
+   "screen": {
+    "verdict": "HOLD",
+    "headline": "slot number",
+    "details": [
+     {
+      "clauseId": "c1",
+      "draftQuote": "Hall B has 120 seats",
+      "reason": "slot number",
+      "differingSlots": [
+       "number"
+      ],
+      "sourceId": "afd7fbe6-1205-4266-a194-5799c9e5f042",
+      "sourceLine": "Hall B has 80 seats.",
+      "fixHint": "Correct the number in the draft to match the source, or approve a source that states it."
+     }
+    ],
+    "framing": []
+   }
+  },
+  {
+   "label": "Wrong date",
+   "draft": "The meetup is on 24 January 2027.",
+   "ms": 1981,
+   "screen": {
+    "verdict": "HOLD",
+    "headline": "slot date",
+    "details": [
+     {
+      "clauseId": "c1",
+      "draftQuote": "The meetup is on 24 January 2027",
+      "reason": "slot date",
+      "differingSlots": [
+       "date"
+      ],
+      "sourceId": "3fa2697b-3d34-4ae4-a2fa-c1c4381d86d3",
+      "sourceLine": "The meetup is on 23 January 2027.",
+      "fixHint": "Correct the date in the draft to match the source, or approve a source that states it."
+     }
+    ],
+    "framing": []
+   }
+  },
+  {
+   "label": "Wrong condition",
+   "draft": "Entry is free for everyone.",
+   "ms": 1580,
+   "screen": {
+    "verdict": "HOLD",
+    "headline": "slot context",
+    "details": [
+     {
+      "clauseId": "c1",
+      "draftQuote": "Entry is free for everyone.",
+      "reason": "slot context",
+      "differingSlots": [
+       "context"
+      ],
+      "sourceId": "440d1cd4-1009-40d2-ac1a-84e7f9b5b7e2",
+      "sourceLine": "Entry is free for students.",
+      "fixHint": "Correct the condition in the draft to match the source, or approve a source that states it."
+     }
+    ],
+    "framing": []
+   }
+  },
+  {
+   "label": "Unknown word",
+   "draft": "The talks cover Kiro and SageMaker.",
+   "ms": 2075,
+   "screen": {
+    "verdict": "HOLD",
+    "headline": "unknown word",
+    "details": [
+     {
+      "clauseId": "c1",
+      "draftQuote": "The talks cover Kiro and SageMaker.",
+      "reason": "unknown word",
+      "fixHint": "Use the wording of an approved source, or ask an owner or admin to approve a source or declare the name."
+     }
+    ],
+    "framing": []
+   }
+  },
+  {
+   "label": "Three facts",
+   "draft": "The meetup is on 23 January 2027. Hall B has 80 seats. Entry is free for students.",
+   "ms": 2918,
+   "screen": {
+    "verdict": "CLEAR",
+    "facts": [
+     {
+      "clauseId": "c1",
+      "text": "The meetup is on 23 January 2027",
+      "slots": {
+       "subject": "THIS_EVENT",
+       "relation": "ON_DATE",
+       "date": "2027 m1 d23"
+      },
+      "sourceId": "3fa2697b-3d34-4ae4-a2fa-c1c4381d86d3",
+      "sourceLine": "The meetup is on 23 January 2027."
+     },
+     {
+      "clauseId": "c2",
+      "text": "Hall B has 80 seats",
+      "slots": {
+       "subject": "Hall B",
+       "relation": "CAPACITY",
+       "value": "80/1 seat"
+      },
+      "sourceId": "afd7fbe6-1205-4266-a194-5799c9e5f042",
+      "sourceLine": "Hall B has 80 seats."
+     },
+     {
+      "clauseId": "c3",
+      "text": "Entry is free for students",
+      "slots": {
+       "subject": "entry",
+       "relation": "STATUS",
+       "scope": "FREE@self, for students"
+      },
+      "sourceId": "440d1cd4-1009-40d2-ac1a-84e7f9b5b7e2",
+      "sourceLine": "Entry is free for students."
+     }
+    ],
+    "framing": [],
+    "sources": [
+     {
+      "sourceId": "3fa2697b-3d34-4ae4-a2fa-c1c4381d86d3",
+      "text": "The meetup is on 23 January 2027."
+     },
+     {
+      "sourceId": "2a8293e1-6db3-4865-aee9-d10234b0fc3b",
+      "text": "Registration closes on 16 January 2027."
+     },
+     {
+      "sourceId": "afd7fbe6-1205-4266-a194-5799c9e5f042",
+      "text": "Hall B has 80 seats."
+     },
+     {
+      "sourceId": "440d1cd4-1009-40d2-ac1a-84e7f9b5b7e2",
+      "text": "Entry is free for students."
+     },
+     {
+      "sourceId": "a01fa6ae-b71d-4b48-83a6-43fcffe421b1",
+      "text": "The talks cover Kiro and Bedrock."
+     }
+    ]
+   }
+  },
+  {
+   "label": "One wrong of two",
+   "draft": "The meetup is on 23 January 2027. Hall B has 120 seats.",
+   "ms": 1947,
+   "screen": {
+    "verdict": "HOLD",
+    "headline": "slot number",
+    "details": [
+     {
+      "clauseId": "c2",
+      "draftQuote": "Hall B has 120 seats",
+      "reason": "slot number",
+      "differingSlots": [
+       "number"
+      ],
+      "sourceId": "afd7fbe6-1205-4266-a194-5799c9e5f042",
+      "sourceLine": "Hall B has 80 seats.",
+      "fixHint": "Correct the number in the draft to match the source, or approve a source that states it."
+     }
+    ],
+    "framing": [],
+    "cleared": [
+     {
+      "clauseId": "c1",
+      "text": "The meetup is on 23 January 2027",
+      "slots": {
+       "subject": "THIS_EVENT",
+       "relation": "ON_DATE",
+       "date": "2027 m1 d23"
+      },
+      "sourceId": "3fa2697b-3d34-4ae4-a2fa-c1c4381d86d3",
+      "sourceLine": "The meetup is on 23 January 2027."
+     }
+    ]
+   }
+  }
+ ]
+}

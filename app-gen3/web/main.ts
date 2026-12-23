@@ -1,272 +1,351 @@
-// ClearToSay Gen 3 page. Sign-up and sign-in use the Amplify Gen 3 backend's
-// managed auth; teams, sources and names live in its managed Postgres, where
-// row level security shows a user only the teams they belong to. Checking a
-// draft calls this app's own /api/check server route, which reads the team as
-// the same user and runs Amazon Nova + the deterministic verifier. Publish
-// asks the server for a receipt (/api/receipt: the production cts-check
-// re-checks the exact text and mints one only on CLEAR), then has the server
-// publish it through the AgentCore Gateway (/api/publish). The page never
-// holds AWS keys and never decides a verdict. Sign-up is invite-only: an admin
-// creates accounts, so the page offers sign-in only.
+// ClearToSay Gen 3 page. Signed out: the landing page (static HTML, with
+// results recorded from this deployment; the example tabs work without the
+// backend). Signed in: the checker. Sign-in and the team data use the Amplify
+// Gen 3 managed auth and Data API, where row level security shows a user only
+// the teams they belong to. Check calls this app's /api/check (Amazon Nova
+// marks, the deterministic verifier decides); Publish goes through /api/receipt
+// and /api/publish (publish.ts). The page never holds AWS keys and never
+// decides a verdict. Sign-up is invite-only, so the page offers sign-in only.
 
-import { createClient } from "@aws-amplifygen3/backend-client-js";
 import type { ScreenModel } from "../../app/src/screen.ts";
+import { ApiError, api, authError, client, currentUser, getBackend, setSignedOutHandler } from "./api.ts";
+import { esc, renderExampleOut, renderResult, type ExampleData } from "./render.ts";
+import { clearPublish, renderPublish, setStale } from "./publish.ts";
+import { createTeam, loadTeamView, renderTeamView, sourcesPanelHtml, wireAddForms, type TeamView } from "./sources.ts";
+import exampleData from "./examples.json";
 
-const DRAFT_CLEAR = "Hall B has 80 seats.";
-const DRAFT_HOLD = "Hall B has 120 seats.";
+const DATA = exampleData as unknown as ExampleData;
+const MAX_DRAFT = 4000;
+const LOGO = `<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1e9e6c"/><path d="M9 16.5l5 5 9-11" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-type Backend = ReturnType<typeof createClient>;
-let backend: Backend;
-let teams: { id: string; name: string }[] = [];
-let currentTeam = "";
-// The caller's role per team. Only owner/admin may add or remove sources and
-// names; RLS enforces it (migration 20261216090000), the page only hides the controls.
-let roles: Record<string, string> = {};
-const canEdit = () => roles[currentTeam] === "owner" || roles[currentTeam] === "admin";
+// Example drafts for the seeded demo sources (shown when the team has them).
+const EXAMPLES: [string, string][] = [
+  ["Correct fact", "Hall B has 80 seats."],
+  ["Wrong number", "Hall B has 120 seats."],
+  ["Wrong date", "The meetup is on 24 January 2027."],
+  ["Wrong condition", "Entry is free for everyone."],
+  ["Unknown word", "The talks cover Kiro and SageMaker."],
+  ["Three facts", "The meetup is on 23 January 2027. Hall B has 80 seats. Entry is free for students."],
+  ["One wrong of two", "The meetup is on 23 January 2027. Hall B has 120 seats."],
+];
 
-const esc = (s: unknown) =>
-  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
-const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const val = (id: string) => el<HTMLInputElement>(id).value;
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
 
-async function token(): Promise<string | null> {
-  const { data } = await backend.auth.getSession();
-  return data.session?.access_token ?? null;
-}
+const state = {
+  user: null as null | { id: string; email: string },
+  teams: [] as { id: string; name: string }[],
+  roles: {} as Record<string, string>,
+  team: "",
+  view: null as TeamView | null,
+  checked: null as null | { draft: string; teamId: string; verdict: "CLEAR" | "HOLD" },
+  busy: false,
+};
 
-async function api(path: string, body: unknown): Promise<any> {
-  const jwt = await token();
-  const r = await fetch(path, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...(jwt ? { authorization: `Bearer ${jwt}` } : {}) },
-    body: JSON.stringify(body),
+// ---- landing -------------------------------------------------------------------
+
+function wireLanding(): void {
+  document.querySelectorAll<HTMLElement>("[data-signin]").forEach((b) => b.addEventListener("click", () => openSignIn()));
+  const demo = $("demo");
+  if (!demo) return;
+  const tabs = Array.from(demo.querySelectorAll<HTMLButtonElement>(".tab"));
+  const select = (t: HTMLButtonElement, focus = false) => {
+    tabs.forEach((x) => {
+      x.setAttribute("aria-selected", String(x === t));
+      x.tabIndex = x === t ? 0 : -1;
+    });
+    $("demo-out")!.innerHTML = renderExampleOut(DATA, Number(t.dataset.ex));
+    if (focus) t.focus();
+  };
+  tabs.forEach((t, i) => {
+    t.tabIndex = t.getAttribute("aria-selected") === "true" ? 0 : -1;
+    t.addEventListener("click", () => select(t));
+    t.addEventListener("keydown", (e) => {
+      const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      select(tabs[(i + d + tabs.length) % tabs.length], true);
+    });
   });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
-  return j;
 }
 
-// ---- signed out ----------------------------------------------------------
-function renderSignedOut(msg = ""): void {
-  el("who").textContent = "";
-  el("app").innerHTML = `
-    <section class="panel" style="max-width:420px">
-      <h2>Sign in</h2>
-      <p class="muted">ClearToSay is invite-only. Ask your team admin for an account.</p>
-      <label for="email">Email</label><input type="email" id="email" autocomplete="username" />
-      <label for="password">Password (8 or more characters)</label><input type="password" id="password" autocomplete="current-password" />
-      <p style="margin-top:10px"><button id="signIn">Sign in</button></p>
-      <p id="authMsg" class="err">${esc(msg)}</p>
-    </section>`;
-  el("signIn").addEventListener("click", async () => {
-    const { error } = await backend.auth.signIn.email({ email: val("email"), password: val("password") });
-    if (error) return void (el("authMsg").textContent = authError(error));
-    await start();
+// ---- sign in ---------------------------------------------------------------------
+
+function openSignIn(msg = ""): void {
+  const d = $<HTMLDialogElement>("signin")!;
+  $("authMsg")!.textContent = msg;
+  if (!d.open) d.showModal();
+  $<HTMLInputElement>("email")!.focus();
+}
+
+function wireSignIn(): void {
+  const d = $<HTMLDialogElement>("signin")!;
+  $("signin-cancel")!.addEventListener("click", () => d.close());
+  $("signin-form")!.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = $<HTMLInputElement>("email")!.value.trim();
+    const password = $<HTMLInputElement>("password")!.value;
+    const msg = $("authMsg")!;
+    if (!email || !password) return void (msg.textContent = "Enter the email and the password.");
+    const btn = $<HTMLButtonElement>("signIn")!;
+    btn.disabled = true;
+    btn.textContent = "Signing in...";
+    msg.textContent = "";
+    try {
+      const b = await getBackend();
+      if (!b) return void (msg.textContent = "Can't reach the app's server. Try again in a minute.");
+      const { error } = await b.auth.signIn.email({ email, password });
+      if (error) return void (msg.textContent = authError(error as { code?: string; status?: number }));
+      $<HTMLInputElement>("password")!.value = "";
+      d.close();
+      await enterApp();
+    } catch {
+      msg.textContent = "Can't reach the sign-in service. Try again.";
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Sign in";
+    }
   });
 }
 
-function authError(e: { code?: string; status?: number; message?: string }): string {
-  if (e.status === 0) return "Can't reach the server. Try again.";
-  if (e.code === "INVALID_EMAIL_OR_PASSWORD") return "Wrong email or password.";
-  if (e.code === "PASSWORD_TOO_SHORT") return "The password is too short.";
-  return "Sign-in failed. Check the email and password.";
+function showLanding(msg = ""): void {
+  state.user = null;
+  state.view = null;
+  state.checked = null;
+  $("app")!.hidden = true;
+  $("app")!.innerHTML = "";
+  $("landing")!.hidden = false;
+  if (msg) openSignIn(msg);
 }
 
-// ---- signed in -----------------------------------------------------------
-async function loadTeams(userId: string): Promise<void> {
-  const { data, error } = await backend.from("teams").select("id, name").order("created_at");
-  teams = error ? [] : (data as { id: string; name: string }[]);
-  const m = await backend.from("memberships").select("team_id, role").eq("user_id", userId);
-  roles = Object.fromEntries(((m.data ?? []) as { team_id: string; role: string }[]).map((r) => [r.team_id, r.role]));
-  if (!teams.some((t) => t.id === currentTeam)) currentTeam = teams[0]?.id ?? "";
+// ---- signed in ---------------------------------------------------------------------
+
+async function loadTeams(): Promise<void> {
+  const b = client();
+  const { data, error } = await b.from("teams").select("id, name").order("created_at");
+  state.teams = error ? [] : (data as { id: string; name: string }[]);
+  const m = await b.from("memberships").select("team_id, role").eq("user_id", state.user!.id);
+  state.roles = Object.fromEntries(((m.data ?? []) as { team_id: string; role: string }[]).map((r) => [r.team_id, r.role]));
+  if (!state.teams.some((t) => t.id === state.team)) state.team = state.teams[0]?.id ?? "";
 }
 
-function renderShell(email: string): void {
-  el("who").innerHTML = `${esc(email)} <button class="secondary" id="signOut" style="margin-left:8px">Sign out</button>`;
-  el("signOut").addEventListener("click", async () => { await backend.auth.signOut(); renderSignedOut(); });
-  const options = teams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
-  el("app").innerHTML = `
-    <div class="bar">
-      <label style="margin:0">Team</label>
-      ${teams.length ? `<select id="team">${options}</select>` : `<span class="muted">no team yet</span>`}
-      <input type="text" id="newTeam" placeholder="New team name" style="width:200px" />
-      <button class="secondary" id="createTeam">Create team</button>
-      <span class="muted">you see only teams you belong to</span>
+async function enterApp(): Promise<void> {
+  const user = await currentUser();
+  if (!user) return showLanding();
+  state.user = user;
+  await loadTeams();
+  $("landing")!.hidden = true;
+  $("app")!.hidden = false;
+  renderShell();
+  window.scrollTo(0, 0);
+}
+
+function teamName(id: string): string {
+  return state.teams.find((t) => t.id === id)?.name ?? "";
+}
+
+function renderShell(): void {
+  const role = state.roles[state.team] ?? "";
+  const options = state.teams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
+  $("app")!.innerHTML = `
+  <header class="site app-head">
+    <div class="wrap">
+      <span class="brand">${LOGO}<span>Clear<span class="to">To</span>Say</span></span>
+      ${state.teams.length ? `<span class="team-sel"><label for="team" class="sr-only">Team</label><select id="team">${options}</select><span class="role" id="rolePill">${esc(role)}</span></span>` : ""}
+      <span class="spacer"></span>
+      <span class="who" title="${esc(state.user!.email)}">${esc(state.user!.email)}</span>
+      <button type="button" class="btn on-dark sm" id="signOut">Sign out</button>
     </div>
-    <p id="teamMsg" class="err"></p>
-    ${teams.length ? `
-    <div class="row">
-      <section class="panel">
-        <h2>Admin &mdash; approved sources</h2>
-        <div id="sources"></div>
-        <p id="roleNote" class="muted"></p>
-        <div class="adminOnly">
-        <label for="newSource">Add a source (pasted text)</label>
-        <textarea id="newSource" placeholder="e.g. Hall B has 80 seats."></textarea>
-        <label><input type="checkbox" id="isCorrection" /> this is a correction</label>
-        <button id="addSource">Approve source</button>
-        </div>
-        <h2 style="margin-top:16px">Names</h2>
-        <div id="entities"></div>
-        <div class="adminOnly">
-        <label for="newName">Declare a name</label>
-        <input type="text" id="newName" placeholder="e.g. Hall B" />
-        <label><input type="checkbox" id="isProper" checked /> proper name (not an ordinary word)</label>
-        <label for="number">Singular or plural</label>
-        <select id="number"><option value="sg">singular</option><option value="pl">plural</option><option value="">not set</option></select>
-        <p><button id="addName">Save name</button></p>
-        </div>
-        <p id="adminMsg" class="err"></p>
+  </header>
+  <main class="wrap app-main">
+    ${state.teams.length ? `<div class="app-grid">
+      <section class="panel" aria-labelledby="checkh">
+        <div class="panel-head"><h2 id="checkh">Check a draft</h2><span class="muted" style="font-size:14px">against the approved sources of <b id="teamLabel">${esc(teamName(state.team))}</b></span></div>
+        <label for="draft" class="sr-only">Draft</label>
+        <textarea id="draft" rows="4" maxlength="${MAX_DRAFT}" placeholder="Paste the post you are about to send. Short factual sentences work best."></textarea>
+        <div class="draft-foot"><span id="count">0 / ${MAX_DRAFT}</span><span>Ctrl or Cmd + Enter to check</span></div>
+        <div class="ex-row" id="exRow" hidden><span class="lbl">Try</span>${EXAMPLES.map(([l, d]) => `<button type="button" class="ex" data-draft="${esc(d)}" title="${esc(d)}">${esc(l)}</button>`).join("")}</div>
+        <div class="actions"><button type="button" class="btn primary" id="check">Check draft</button><span class="muted" style="font-size:13px">Amazon Nova 2 Lite marks the words; the verifier decides.</span></div>
+        <div id="resultWrap"><div id="result" aria-live="polite"></div></div>
+        <div id="publishBox"></div>
       </section>
-      <section class="panel">
-        <h2>Author &mdash; check a draft</h2>
-        <label for="draft">Draft</label>
-        <textarea id="draft">${esc(DRAFT_CLEAR)}</textarea>
-        <div style="margin:6px 0">
-          <button class="secondary" id="fillClear">Demo: CLEAR</button>
-          <button class="secondary" id="fillHold">Demo: HOLD</button>
-          <button id="check">Check</button>
-        </div>
-        <div id="result"></div>
-      </section>
-    </div>` : `<p class="muted">Create a team to start. You become its owner.</p>`}`;
-  el("createTeam").addEventListener("click", onCreateTeam);
-  if (!teams.length) return;
-  el<HTMLSelectElement>("team").value = currentTeam;
-  el("team").addEventListener("change", (e) => { currentTeam = (e.target as HTMLSelectElement).value; el("result").innerHTML = ""; applyRole(); void renderTeamData(); });
-  applyRole();
-  el("addSource").addEventListener("click", onAddSource);
-  el("addName").addEventListener("click", onAddName);
-  el("fillClear").addEventListener("click", () => { el<HTMLTextAreaElement>("draft").value = DRAFT_CLEAR; });
-  el("fillHold").addEventListener("click", () => { el<HTMLTextAreaElement>("draft").value = DRAFT_HOLD; });
-  el("check").addEventListener("click", onCheck);
-  void renderTeamData();
+      <div class="side-col">
+        ${sourcesPanelHtml()}
+        ${teamPanelHtml()}
+      </div>
+    </div>` : `<div class="app-grid"><section class="panel"><h2>No team yet</h2><p class="muted">You are not a member of any team. Create one here and you become its owner, or ask a team's owner or admin to add you.</p></section><div class="side-col">${teamPanelHtml()}</div></div>`}
+  </main>`;
+
+  $("signOut")!.addEventListener("click", async () => {
+    try { await client().auth.signOut(); } catch { /* signed out locally anyway */ }
+    showLanding();
+  });
+  wireTeamPanel();
+  if (!state.teams.length) return;
+
+  const sel = $<HTMLSelectElement>("team")!;
+  sel.value = state.team;
+  sel.addEventListener("change", () => {
+    state.team = sel.value;
+    $("rolePill")!.textContent = state.roles[state.team] ?? "";
+    $("teamLabel")!.textContent = teamName(state.team);
+    resetResult();
+    void refreshTeam();
+  });
+  const draft = $<HTMLTextAreaElement>("draft")!;
+  draft.value = EXAMPLES[0][1];
+  updateCount();
+  draft.addEventListener("input", onDraftInput);
+  draft.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void onCheck(); }
+  });
+  $("exRow")!.querySelectorAll<HTMLButtonElement>(".ex").forEach((b) => b.addEventListener("click", () => {
+    draft.value = b.dataset.draft ?? "";
+    onDraftInput();
+    draft.focus();
+  }));
+  $("check")!.addEventListener("click", () => void onCheck());
+  wireAddForms(() => state.team, () => { markSourcesChanged(); void refreshTeam(); });
+  void refreshTeam();
 }
 
-function applyRole(): void {
-  const edit = canEdit();
-  document.querySelectorAll<HTMLElement>(".adminOnly").forEach((n) => { n.style.display = edit ? "" : "none"; });
-  el("roleNote").textContent = edit ? "" : `Your role here is ${roles[currentTeam] ?? "member"}: only an owner or admin can add or remove sources and names.`;
+async function refreshTeam(): Promise<void> {
+  const teamId = state.team;
+  const v = await loadTeamView(teamId, state.roles[teamId] ?? "");
+  if (teamId !== state.team || !$("sources")) return; // switched or signed out meanwhile
+  if ("error" in v) {
+    $("sources")!.innerHTML = `<li class="empty">${esc(v.error)}</li>`;
+    return;
+  }
+  state.view = v;
+  renderTeamView(v, () => { markSourcesChanged(); void refreshTeam(); });
+  $("exRow")!.hidden = !v.sources.some((s) => s.text === "Hall B has 80 seats.");
 }
 
-async function renderTeamData(): Promise<void> {
-  const [src, ent] = await Promise.all([
-    backend.from("sources").select("id, text, lifecycle, approved_at").eq("team_id", currentTeam).order("approved_at"),
-    backend.from("entities").select("id, canonical, proper, number").eq("team_id", currentTeam).order("created_at"),
-  ]);
-  // The view may have changed while the rows loaded (sign-out, team switch).
-  if (!el("sources") || !el("entities")) return;
-  const srows = (src.data ?? []).map((s: any) => `<tr><td>${esc(s.text)}</td><td>${esc(s.lifecycle)}</td><td>${esc(String(s.approved_at).slice(0, 10))}</td></tr>`).join("");
-  el("sources").innerHTML = src.error ? `<p class="err">Could not load sources.</p>`
-    : srows ? `<table><tr><th>text</th><th>kind</th><th>approved</th></tr>${srows}</table>` : `<p class="muted">no sources yet</p>`;
-  const erows = (ent.data ?? []).map((e: any) => `<tr><td>${esc(e.canonical)}</td><td>${e.proper ? "proper name" : "ordinary word"}</td><td>${esc(e.number ?? "-")}</td></tr>`).join("");
-  el("entities").innerHTML = erows ? `<table><tr><th>name</th><th>kind</th><th>number</th></tr>${erows}</table>` : `<p class="muted">no names declared</p>`;
+// ---- check ---------------------------------------------------------------------------
+
+function updateCount(): void {
+  const n = $<HTMLTextAreaElement>("draft")?.value.length ?? 0;
+  const c = $("count");
+  if (c) c.textContent = `${n} / ${MAX_DRAFT}`;
 }
 
-async function onCreateTeam(): Promise<void> {
-  const name = val("newTeam").trim();
-  if (!name) return;
-  const { data, error } = await backend.rpc("create_team", { team_name: name });
-  if (error) return void (el("teamMsg").textContent = "Could not create the team.");
-  currentTeam = String(data);
-  await refresh();
+function onDraftInput(): void {
+  updateCount();
+  const now = $<HTMLTextAreaElement>("draft")!.value;
+  const stale = !!state.checked && now !== state.checked.draft;
+  $("resultWrap")!.classList.toggle("stale", stale);
+  const note = $("staleNote");
+  if (stale && !note && state.checked) $("resultWrap")!.insertAdjacentHTML("afterbegin", `<p class="stale-note" id="staleNote">This result is for the earlier text. Press Check to check the new text.</p>`);
+  if (!stale) note?.remove();
+  setStale(stale);
 }
 
-async function onAddSource(): Promise<void> {
-  const text = el<HTMLTextAreaElement>("newSource").value.trim();
-  if (!text) return;
-  const lifecycle = el<HTMLInputElement>("isCorrection").checked ? "correction" : "active";
-  const { error } = await backend.from("sources").insert({ team_id: currentTeam, text, lifecycle });
-  if (error) return void (el("adminMsg").textContent = "Could not save the source.");
-  el<HTMLTextAreaElement>("newSource").value = "";
-  el<HTMLInputElement>("isCorrection").checked = false;
-  el("adminMsg").textContent = "";
-  await renderTeamData();
+function markSourcesChanged(): void {
+  if (!state.checked) return;
+  state.checked = null;
+  $("resultWrap")!.classList.add("stale");
+  $("staleNote")?.remove();
+  $("resultWrap")!.insertAdjacentHTML("afterbegin", `<p class="stale-note" id="staleNote">The approved sources changed after this check. Press Check again.</p>`);
+  clearPublish($("publishBox")!);
 }
 
-async function onAddName(): Promise<void> {
-  const canonical = val("newName").trim();
-  if (!canonical) return;
-  const number = el<HTMLSelectElement>("number").value || null;
-  const proper = el<HTMLInputElement>("isProper").checked;
-  const { error } = await backend.from("entities").insert({ team_id: currentTeam, canonical, proper, number });
-  if (error) return void (el("adminMsg").textContent = "Could not save the name.");
-  el<HTMLInputElement>("newName").value = "";
-  el("adminMsg").textContent = "";
-  await renderTeamData();
+function resetResult(): void {
+  state.checked = null;
+  $("staleNote")?.remove();
+  $("resultWrap")?.classList.remove("stale");
+  const r = $("result");
+  if (r) r.innerHTML = "";
+  const p = $("publishBox");
+  if (p) clearPublish(p);
+}
+
+function vocab(): string[] {
+  return state.view ? [...state.view.sources.map((s) => s.text), ...state.view.entities.map((e) => e.canonical)] : [];
 }
 
 async function onCheck(): Promise<void> {
-  const draft = el<HTMLTextAreaElement>("draft").value;
-  el("result").innerHTML = `<p class="muted">Checking with Amazon Nova...</p>`;
-  try {
-    const r = await api("/api/check", { teamId: currentTeam, draft });
-    renderResult(r.screen as ScreenModel);
-  } catch (e) {
-    el("result").innerHTML = `<p class="err">${esc(e instanceof Error ? e.message : e)}</p>`;
+  const draftEl = $<HTMLTextAreaElement>("draft")!;
+  const draft = draftEl.value;
+  const teamId = state.team;
+  const result = $("result")!;
+  if (!draft.trim()) {
+    result.innerHTML = `<div class="notice"><b>Nothing to check</b><p>Paste a draft first, or pick an example.</p></div>`;
+    return;
   }
-}
-
-function renderResult(screen: ScreenModel): void {
-  if (screen.verdict === "CLEAR") {
-    const facts = screen.facts.map((f) => `<tr><td>${esc(f.text)}</td><td>${f.sourceLine ? esc(f.sourceLine) : "<span class='muted'>see sources</span>"}</td><td><code>${esc(JSON.stringify(f.slots))}</code></td></tr>`).join("");
-    const framing = screen.framing.length ? `<p class="muted">Not checked as facts: ${screen.framing.map(esc).join(" / ")}</p>` : "";
-    el("result").innerHTML = `
-      <p><span class="verdict CLEAR">CLEAR</span> every fact matched an approved source.</p>
-      <table><tr><th>fact</th><th>matched source line</th><th>typed slots</th></tr>${facts}</table>
-      ${framing}
-      <p style="margin-top:10px"><button id="publish">Publish</button> <span id="pubnote" class="muted"></span></p>`;
-    el("publish").addEventListener("click", onPublish);
-  } else {
-    const details = screen.details.map((d) => `
-      <tr><td>${esc(d.draftQuote)}</td>
-      <td>${esc(d.reason)}${d.differingSlots?.length ? ` (${esc(d.differingSlots.join(", "))})` : ""}</td>
-      <td>${d.sourceLine ? esc(d.sourceLine) : "<span class='muted'>none</span>"}</td>
-      <td>${esc(d.fixHint)}</td></tr>`).join("");
-    el("result").innerHTML = `
-      <p><span class="verdict HOLD">HOLD</span> ${esc(screen.headline)}</p>
-      <table><tr><th>draft</th><th>reason</th><th>source</th><th>next</th></tr>${details}</table>
-      <p class="muted">Publish is disabled while the draft is held.</p>`;
-  }
-}
-
-async function onPublish(): Promise<void> {
-  const draft = el<HTMLTextAreaElement>("draft").value;
-  const btn = el<HTMLButtonElement>("publish");
+  if (state.busy) return;
+  state.busy = true;
+  resetResult();
+  const btn = $<HTMLButtonElement>("check")!;
   btn.disabled = true;
-  el("pubnote").textContent = "Re-checking the exact text and asking for a receipt...";
+  btn.textContent = "Checking...";
+  const t0 = performance.now();
+  result.innerHTML = `<div class="progress"><span class="spinner" aria-hidden="true"></span><div><b>Checking against ${esc(teamName(teamId))}</b><span>Amazon Nova 2 Lite marks the parts of the draft and of each approved source, then the verifier compares every fact. <span class="elapsed" id="elapsed">0.0 s</span></span></div></div>`;
+  const timer = setInterval(() => {
+    const e = $("elapsed");
+    if (e) e.textContent = `${((performance.now() - t0) / 1000).toFixed(1)} s`;
+  }, 100);
   try {
-    const rc = await api("/api/receipt", { teamId: currentTeam, draft });
-    if (rc.verdict !== "CLEAR") {
-      el("pubnote").textContent = `Not published: the server check returned HOLD (${rc.reason}). No receipt was made.`;
-      return;
-    }
-    el("pubnote").textContent = "Publishing through the gateway...";
-    const r = await api("/api/publish", { receiptId: rc.receiptId, draft });
-    el("pubnote").textContent = r.published
-      ? `Published once to the shared test receiver (delivery ${r.deliveryId ?? "recorded"}).`
-      : `Not published: ${r.reason} (refused by the ${r.layer}).`;
+    const r = await api<{ screen: ScreenModel }>("/api/check", { teamId, draft });
+    if (teamId !== state.team || !$("result")) return;
+    const ms = Math.round(performance.now() - t0);
+    result.innerHTML = renderResult(r.screen, { ms, vocab: vocab() });
+    state.checked = { draft, teamId, verdict: r.screen.verdict };
+    if (r.screen.verdict === "CLEAR") renderPublish($("publishBox")!, { teamId, draft });
+    onDraftInput();
   } catch (e) {
-    el("pubnote").textContent = e instanceof Error ? e.message : String(e);
+    if (!$("result")) return;
+    const limit = e instanceof ApiError && e.status === 429;
+    const title = limit ? "Limit reached" : e instanceof ApiError && e.status === 401 ? "Signed out" : "Could not check the draft";
+    result.innerHTML = `<div class="notice ${limit ? "" : "bad"}"><b>${title}</b><p>${esc(e instanceof Error ? e.message : String(e))}</p></div>`;
+  } finally {
+    clearInterval(timer);
+    state.busy = false;
+    const b = $<HTMLButtonElement>("check");
+    if (b) { b.disabled = false; b.textContent = "Check draft"; }
   }
 }
 
-async function refresh(): Promise<void> {
-  const { data } = await backend.auth.getSession();
-  const user = data.session?.user;
-  if (!user) return renderSignedOut();
-  await loadTeams(user.id);
-  renderShell(user.email ?? "signed in");
+// ---- teams -----------------------------------------------------------------------------
+
+function teamPanelHtml(): string {
+  return `<section class="panel" aria-labelledby="teamh">
+    <h2 id="teamh">New team</h2>
+    <label class="f" for="newTeam" style="margin-top:0">Team name</label>
+    <input type="text" id="newTeam" maxlength="100" placeholder="e.g. My club" />
+    ${state.teams.length ? `<label class="check-l"><input type="checkbox" id="copySources" checked /> Start with a copy of this team's sources and names</label>` : ""}
+    <button type="button" class="btn sm" id="createTeam" style="margin-top:6px">Create team</button>
+    <p class="fine">You become its owner, so you can change its sources. You see only teams you belong to.</p>
+    <p class="err" id="teamMsg" role="alert"></p>
+  </section>`;
 }
+
+function wireTeamPanel(): void {
+  $("createTeam")?.addEventListener("click", async () => {
+    const name = $<HTMLInputElement>("newTeam")!.value.trim();
+    const msg = $("teamMsg")!;
+    if (!name) return void (msg.textContent = "Type a team name first.");
+    const btn = $<HTMLButtonElement>("createTeam")!;
+    btn.disabled = true;
+    msg.textContent = "";
+    try {
+      const copy = $<HTMLInputElement>("copySources")?.checked ? state.view : null;
+      state.team = await createTeam(name, copy);
+      await loadTeams();
+      renderShell();
+    } catch (e) {
+      msg.textContent = e instanceof Error ? e.message : String(e);
+      btn.disabled = false;
+    }
+  });
+}
+
+// ---- start -------------------------------------------------------------------------------
 
 async function start(): Promise<void> {
-  if (!backend) {
-    const r = await fetch("/api/config");
-    if (!r.ok) { el("app").innerHTML = `<p class="err">The app's backend is not reachable yet.</p>`; return; }
-    const cfg = await r.json();
-    backend = createClient(cfg.backendUrl, cfg.publishableKey);
-  }
-  await refresh();
+  wireLanding();
+  wireSignIn();
+  setSignedOutHandler((msg) => showLanding(msg));
+  if (await currentUser()) await enterApp();
 }
 
 void start();

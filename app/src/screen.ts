@@ -53,6 +53,10 @@ export interface HoldScreen {
   headline: string; // the first blocking reason, one sentence
   details: HoldDetail[]; // every held fact clause, each with its own mismatch + fix
   framing: string[];
+  // Additive (app UI): the fact clauses of this same draft that did match an
+  // approved source, so the author sees which parts are fine. Present only
+  // when there is at least one. It never changes the verdict: the draft is HOLD.
+  cleared?: FactRow[];
 }
 
 export type ScreenModel = ClearScreen | HoldScreen;
@@ -114,11 +118,27 @@ export function slotView(s: Slots | undefined): SlotView {
   return v;
 }
 
+// Plain words for the verifier's slot names, for the one-line next action.
+const SLOT_WORDS: Record<string, string> = {
+  context: "condition",
+  relation: "verb",
+  comparator: "comparison",
+  negation: "negation (not)",
+  authority: "status word",
+  modality: "certainty",
+  finite: "verb form",
+  verbGroup: "verb form",
+  quant: "quantity word",
+  residue: "extra words",
+  connectors: "linking words",
+};
+
 // One next action, from the verifier reason code. Kept short and plain.
 export function fixHint(reason: string | undefined, differing: string[] | undefined): string {
   const r = reason ?? "";
   if (r.startsWith("slot ") || (differing && differing.length)) {
-    const slots = (differing && differing.length ? differing : [r.replace(/^slot /, "")]).join(", ");
+    const names = differing && differing.length ? differing : [r.replace(/^slot /, "")];
+    const slots = [...new Set(names.map((s) => SLOT_WORDS[s] ?? s))].join(", ");
     return `Correct the ${slots} in the draft to match the source, or approve a source that states it.`;
   }
   if (r === "no approved fact") return "No approved source states this. Add or approve a source, or remove the claim.";
@@ -128,6 +148,7 @@ export function fixHint(reason: string | undefined, differing: string[] | undefi
   if (r === "tainted source") return "An unreadable or unordered correction clouds this fact. An admin must resolve the sources.";
   if (r.startsWith("undeclared alias case")) return "Declare this name and its spelling in the entity list, then re-check.";
   if (r === "ambiguous alias") return "This name matches two entities. Fix the alias list so it names one, then re-check.";
+  if (r === "unknown word") return "Use the wording of an approved source, or ask an owner or admin to approve a source or declare the name.";
   if (r.includes("unparsed") || r.includes("unreduced")) return "Rewrite the clause in plainer words the checker can read, or split it.";
   if (r === "unsafe text") return "Remove the quoted or embedded text the checker cannot treat as a plain claim.";
   return "Review the clause against the approved sources.";
@@ -165,7 +186,16 @@ export function buildScreen(check: CheckResult): ScreenModel {
     fixHint: fixHint(c.reason, c.differingSlots),
   }));
   const headline = result.reason ?? (details[0]?.reason ?? "HOLD");
-  return { verdict: "HOLD", headline, details, framing };
+  const cleared: FactRow[] = result.claims
+    .filter((c) => c.kind === "fact" && c.ok)
+    .map((c) => ({
+      clauseId: c.clauseId,
+      text: c.text,
+      slots: slotView(c.slots),
+      sourceId: c.matchedFactId,
+      sourceLine: c.matchedFactId ? check.sourceText[c.matchedFactId] : undefined,
+    }));
+  return cleared.length ? { verdict: "HOLD", headline, details, framing, cleared } : { verdict: "HOLD", headline, details, framing };
 }
 
 // Convenience for a non-existent team: the service returns unknown_team.

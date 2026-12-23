@@ -9,19 +9,31 @@ Built by S Logesh for the AWS Amplify Your Ideas Competition. Licence: Apache-2.
 
 ## Try it (judges)
 
-1. Open <https://preview-h2hs--cleartosay.amplify.app> and sign in with the judge login given in
-   the submission form. Sign-up is closed (invite-only); the login is not in this repo.
+1. Open <https://preview-h2hs--cleartosay.amplify.app>. Without signing in, the page explains
+   the product and shows seven results recorded from this deployment (pick a draft to see its
+   CLEAR or HOLD card). Then press **Sign in** and use the judge login given in the submission
+   form. Sign-up is closed (invite-only); the login is not in this repo.
 2. The team "Cloud Club - Build Day 2027" is a made-up college cloud club meetup with five
    approved sources: the meetup is on 23 January 2027, registration closes on 16 January 2027,
    Hall B has 80 seats, entry is free for students, the talks cover Kiro and Bedrock.
-3. Press **Check** on "Hall B has 80 seats." -> CLEAR. Press **Publish**: the server re-checks
-   the exact text, mints a single-use receipt and publishes once to the test receiver. The
-   button then stays disabled. Reusing a receipt (`already_used`) or publishing edited text
-   with an old receipt (`sha_mismatch`) cannot be done from the page; those refusals are shown
-   through the API in `app-gen3/proof/fr1-publish-public.log`.
-4. Try "Hall B has 120 seats." (HOLD, slot number), "The meetup is on 24 January 2027." (HOLD,
-   slot date), "Entry is free for everyone." (HOLD, slot context), "The talks cover Kiro and
-   SageMaker." (HOLD, unknown word).
+3. Pick **Correct fact** ("Hall B has 80 seats.") and press **Check draft** -> CLEAR, with the
+   source line beside the fact. Press **Publish once**: four steps light up as the server
+   re-checks the exact text, mints a single-use receipt, passes the AgentCore Gateway's Cedar
+   policy and delivers once to the shared test receiver. The button then stays off.
+4. Under **Try to break it**, press **Publish again with the same receipt** (refused
+   `already_used`, verify check) and **Change the text after the check** (a fresh receipt for
+   "Hall B has 80 seats." sent with "Hall B has 800 seats.": refused `sha_mismatch`, publish
+   check). Editing the draft after a check also turns Publish off until you check again.
+5. The other example chips: **Wrong number** (HOLD, the 120 and 80 are marked), **Wrong date**,
+   **Wrong condition** ("free for everyone" against "free for students"), **Unknown word**
+   (SageMaker is in no source), **Three facts** (CLEAR, three source lines) and **One wrong of
+   two** (HOLD on the number, with the date shown as matched).
+6. The demo account owns the shared demo team, so it can add and remove sources. To experiment
+   without changing the demo for the next judge, create a team with "Start with a copy of this
+   team's sources and names" and change that one.
+
+`app-gen3/scripts/e2e-browser.mjs` runs every step above in a browser against the live URL
+(22 checks; last run in `app-gen3/proof/fr3-e2e.log`).
 
 ## Architecture
 
@@ -72,7 +84,7 @@ Node 22.18 or later.
 
 ```
 cd verifier && npm test             # deterministic core, no AWS
-cd gateway && npm ci && npm test    # gateway handlers, Cedar declaration, publish client (137 tests)
+cd gateway && npm ci && npm test    # gateway handlers, Cedar declaration, publish client (141 tests)
 cd app-gen3 && npm ci && npm run package   # builds the static page and /api server bundle
 ```
 

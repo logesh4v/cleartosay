@@ -67,7 +67,10 @@ function tryParse(s: string): Record<string, unknown> | null {
 // "1200" end 17 (two long). The core never searches for a surface, so this
 // boundary maps a span to where its own claimed surface really sits in the
 // clause text, and only when that place is unambiguous:
-//   1. slice(start, end) === surface: kept as is;
+//   1. slice(start, end) === surface with both offsets inside the clause text:
+//      kept as is (String.slice clamps an end past the text, so a span such as
+//      date {17, 33} on a 32-character clause would otherwise pass here and
+//      reach the core out of bounds; live "The meetup is on 23 January 2027");
 //   2. the surface starts at `start`: end := start + surface.length;
 //   3. the surface occurs exactly once in the clause text: moved there;
 //   4. otherwise (absent, or repeated with a wrong start): left unchanged, so
@@ -78,7 +81,8 @@ function repairSpan(clauseText: string, s: unknown): unknown {
   if (!isObject(s) || typeof s.surface !== "string" || s.surface.length === 0) return s;
   const surface = s.surface;
   const start = s.start;
-  if (Number.isInteger(start) && Number.isInteger(s.end) && clauseText.slice(start as number, s.end as number) === surface) return s;
+  const inBounds = Number.isInteger(start) && Number.isInteger(s.end) && (start as number) >= 0 && (s.end as number) <= clauseText.length;
+  if (inBounds && clauseText.slice(start as number, s.end as number) === surface) return s;
   if (Number.isInteger(start) && clauseText.startsWith(surface, start as number)) {
     return { ...s, end: (start as number) + surface.length };
   }
@@ -89,10 +93,41 @@ function repairSpan(clauseText: string, s: unknown): unknown {
   return s;
 }
 
+// Context preposition (live, 2026-12-23). The prompt's examples put a
+// condition's preposition inside its context span ("for students", "as
+// speaker"), and Nova usually does, but on some calls it marks only "students"
+// for the source "Entry is free for students." while marking "for students" in
+// the draft. The core compares context phrases exactly, so a correct draft
+// HOLDs. After the offset repair, a context span that sits right after one of
+// these prepositions (only spaces between) is widened to start at it, when the
+// preposition is not inside any other span of the clause. Widening only ever
+// adds the literal preposition from the clause text: "with students" against
+// "for students" still differs, and the core re-checks the new span (slice ==
+// surface, token boundaries, overlap) like any other.
+const CONTEXT_PREPOSITIONS = new Set(["for", "in", "at", "on", "with", "to", "from", "by", "as", "during", "until", "before", "after", "near", "inside", "outside", "within", "without", "under", "over", "per", "via"]);
+
+type SpanLike = { start: number; end: number; surface: string };
+const isSpan = (s: unknown): s is SpanLike =>
+  isObject(s) && Number.isInteger(s.start) && Number.isInteger(s.end) && typeof s.surface === "string";
+
+function widenContext(clauseText: string, span: unknown, others: SpanLike[]): unknown {
+  if (!isSpan(span) || clauseText.slice(span.start, span.end) !== span.surface) return span;
+  const m = /([\p{L}]+)(\s+)$/u.exec(clauseText.slice(0, span.start));
+  if (!m || !CONTEXT_PREPOSITIONS.has(m[1].toLowerCase())) return span;
+  const start = span.start - m[0].length;
+  if (start > 0 && /[\p{L}\p{N}]/u.test(clauseText[start - 1])) return span;
+  if (others.some((o) => o.start < span.start && start < o.end)) return span;
+  return { ...span, start, surface: clauseText.slice(start, span.end) };
+}
+
 function repairSpans(clauseText: string, spans: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [role, v] of Object.entries(spans)) {
     out[role] = Array.isArray(v) ? v.map((x) => repairSpan(clauseText, x)) : repairSpan(clauseText, v);
+  }
+  if (Array.isArray(out.context)) {
+    const all = Object.entries(out).flatMap(([, v]) => (Array.isArray(v) ? v : [v])).filter(isSpan);
+    out.context = (out.context as unknown[]).map((c) => widenContext(clauseText, c, all.filter((o) => o !== c)));
   }
   return out;
 }
@@ -152,21 +187,32 @@ export class NovaExtractor implements AsyncExtractorSource {
     this.converse = opts.converse ?? ((text) => this.bedrockConverse(text));
   }
 
-  // Fetch markings for every text once, then hand the verifier a synchronous
-  // replay Extractor. A text the model failed on replays its fail-closed
-  // extraction, so that text HOLDs.
+  // Fetch markings for every distinct text once, then hand the verifier a
+  // synchronous replay Extractor. A text the model failed on replays its
+  // fail-closed extraction, so that text HOLDs. The calls are independent, so
+  // they run concurrently: a Check with five sources waits for the slowest of
+  // six calls instead of all six in a row. The first occurrence of a text
+  // (by trimmed value) is the one marked, as before.
   async prepare(texts: string[]): Promise<Extractor> {
     const byText = new Map<string, Extraction>();
+    const distinct: string[] = [];
+    const seen = new Set<string>();
     for (const t of texts) {
-      if (byText.has(t.trim())) continue;
-      let modelText = "";
-      try {
-        modelText = await this.converse(t);
-      } catch {
-        modelText = "";
-      }
-      byText.set(t.trim(), parseNovaExtraction(modelText, t));
+      const k = t.trim();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      distinct.push(t);
     }
+    const replies = await Promise.all(
+      distinct.map(async (t) => {
+        try {
+          return await this.converse(t);
+        } catch {
+          return "";
+        }
+      }),
+    );
+    distinct.forEach((t, i) => byText.set(t.trim(), parseNovaExtraction(replies[i], t)));
     const lookup = (text: string): Extraction => {
       const hit = byText.get(text.trim());
       return hit ? withRawOffsets(text, hit) : failClosed(text);

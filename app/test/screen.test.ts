@@ -6,6 +6,7 @@ import { TeamStore } from "../src/teamStore.ts";
 import { createExtractor } from "../src/extractorPort.ts";
 import { runCheck } from "../src/verifyService.ts";
 import { demoTeams, demoFixtureTable, TEAM_A, DRAFT_CLEAR, DRAFT_HOLD } from "../src/fixtures/demo.ts";
+import { cl, ex } from "../../verifier/test/build.ts";
 
 async function check(draft: string): Promise<CheckResult> {
   const store = new TeamStore(demoTeams);
@@ -41,7 +42,37 @@ test("HOLD screen shows the mismatch, the source line and a fix hint", async () 
   assert.match(d.fixHint, /Correct the number/);
 });
 
+test("HOLD screen also lists the facts of the same draft that matched (cleared), verdict stays HOLD", async () => {
+  const draft = "Hall B has 80 seats. Hall B has 120 seats.";
+  const table = {
+    ...demoFixtureTable,
+    [draft]: ex(
+      cl("Hall B has 80 seats", "F1", { subject: "Hall B", relationVerb: "has", value: "80 seats" }, null, "s1"),
+      cl("Hall B has 120 seats", "F1", { subject: "Hall B", relationVerb: "has", value: "120 seats" }, null, "s2"),
+    ),
+  };
+  const r = await runCheck({ orgId: TEAM_A, draft }, new TeamStore(demoTeams), createExtractor({ mode: "fixture", table }));
+  assert.ok(!("error" in r));
+  const screen = buildScreen(r as CheckResult);
+  assert.equal(screen.verdict, "HOLD");
+  if (screen.verdict !== "HOLD") return;
+  assert.deepEqual(screen.details.map((d) => d.draftQuote), ["Hall B has 120 seats"]);
+  assert.equal(screen.cleared?.length, 1);
+  assert.equal(screen.cleared?.[0].text, "Hall B has 80 seats");
+  assert.equal(screen.cleared?.[0].sourceLine, "Hall B has 80 seats.");
+});
+
+test("a single held fact has no cleared list", async () => {
+  const screen = buildScreen(await check(DRAFT_HOLD));
+  assert.equal(screen.verdict, "HOLD");
+  if (screen.verdict !== "HOLD") return;
+  assert.equal(screen.cleared, undefined);
+});
+
 test("fixHint maps the common verifier reasons to one plain next action", () => {
+  assert.match(fixHint("unknown word", undefined), /approved source/);
+  assert.match(fixHint("slot context", ["context"]), /^Correct the condition in the draft/);
+  assert.match(fixHint("slot relation", undefined), /^Correct the verb in the draft/);
   assert.match(fixHint("no approved fact", undefined), /Add or approve a source/);
   assert.match(fixHint("conflict", undefined), /Retire the stale source/);
   assert.match(fixHint("slot date", ["date"]), /Correct the date/);
