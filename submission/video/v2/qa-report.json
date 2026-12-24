@@ -1,0 +1,52 @@
+{
+ "probe": {
+  "duration": 166.1,
+  "sizeMB": 77.6,
+  "kbps": 3919,
+  "streams": [
+   {
+    "codec_name": "h264",
+    "width": 1920,
+    "height": 1080,
+    "pix_fmt": "yuv420p",
+    "color_space": "bt709",
+    "r_frame_rate": "60/1",
+    "nb_frames": "9966",
+    "side_data_list": [
+     {}
+    ]
+   },
+   {
+    "codec_name": "aac",
+    "sample_rate": "48000",
+    "channels": 2,
+    "r_frame_rate": "0/0",
+    "nb_frames": "7788"
+   }
+  ]
+ },
+ "loudness": {
+  "I": -14.1,
+  "LRA": 3.3,
+  "truePeak": -1.9
+ },
+ "black": [],
+ "speech": {
+  "refWords": 326,
+  "errors": [
+   "meena->mina",
+   "meena->mina",
+   "a->_",
+   "the->_",
+   "seat->set",
+   "a->the",
+   "re->_",
+   "checks->rechecks",
+   "on->_",
+   "called->calls"
+  ],
+  "werPct": 1.84,
+  "acceptedNameSpellings": 4,
+  "heard": "It's Friday night. And Mina is about to post to 4000 club members. The poster says Hall B has 120 seats. The venue's email says 80. Post that, and 40 people turn up with nowhere to sit. This is clear to say. Built for the AWS Amplify your ideas competition. It checks every fact against the sources your team approved and gives one answer. Clear to say or hold, and why. Here's the live app, signed in to a made up demo team. The team approved 5 sources. One says Hall B has 80 seats. Mina pastes her post and presses check. Couple of seconds later, it's a hold. The date matches. Set count doesn't, and it shows exactly where. She fixes the number and checks again. Now it's clear, with the source line behind every fact. Only a clear post can be published. The server rechecks the exact text and mints a single-use receipt. Then Amazon Bedrock agent Core Gateway checks that receipt under a cedar policy, and the post goes out once. Publish again, and it's refused. Change 80 to 800 after the check, and it's refused again. The text no longer matches its receipt. Here's the key idea. Amazon Nova marks each part of the post. Who? What, how many, which date? Then plain code makes the call, slot by slot. A wrong guess from the model causes a hold, never a false clear. 64 tricky drafts that double or drop one word. Nova alone calls 60 of them clear, with the code check 0. The trade-off. It held 17 of 48 correct posts for a second look. It runs on AWS Amplify, Gen 3, in Sydney. The database itself keeps each team to its own sources, and each check costs a fraction of a cent. clear to say. Clear to say or hold. And why? Try it at the link below."
+ }
+}

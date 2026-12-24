@@ -1,0 +1,243 @@
+{
+ "voice": {
+  "id": "Arjun",
+  "engine": "generative",
+  "language": "en-IN",
+  "rate": "88%"
+ },
+ "note": "show = the caption text (digits, product names as written); cap = show split into caption phrases with |. say = what Polly reads (numbers in words, ClearToSay and AgentCore split so they are spoken clearly); [pause N] in say becomes an SSML break of N ms. Every number is sourced in VIDEO-SCRIPT.md.",
+ "lines": [
+  {
+   "id": "L01",
+   "scene": "cold-night",
+   "show": "It's Friday night, and Meena is about to post to 4,000 club members.",
+   "say": "It's Friday night, and Meena is about to post to four thousand club members.",
+   "asrOk": [
+    "meena->mina"
+   ],
+   "cap": "It's Friday night, | and Meena is about to post | to 4,000 club members."
+  },
+  {
+   "id": "L02",
+   "scene": "cold-seats",
+   "show": "The poster says Hall B has 120 seats.",
+   "say": "The poster says Hall B has a hundred and twenty seats.",
+   "cap": "The poster says | Hall B has 120 seats."
+  },
+  {
+   "id": "L03",
+   "scene": "cold-seats",
+   "show": "The venue's email says 80.",
+   "say": "The venue's email says eighty.",
+   "cap": "The venue's email says 80."
+  },
+  {
+   "id": "L04",
+   "scene": "cold-map",
+   "show": "Post that, and 40 people turn up with nowhere to sit.",
+   "say": "Post that, and forty people turn up with nowhere to sit.",
+   "cap": "Post that, | and 40 people turn up | with nowhere to sit."
+  },
+  {
+   "id": "L05",
+   "scene": "title",
+   "show": "This is ClearToSay, built for the AWS Amplify Your Ideas Competition.",
+   "say": "This is Clear To Say, built for the AWS Amplify Your Ideas Competition.",
+   "cap": "This is ClearToSay, | built for the AWS Amplify | Your Ideas Competition."
+  },
+  {
+   "id": "L06",
+   "scene": "landing",
+   "show": "It checks every fact against the sources your team approved, and gives one answer: clear to say, or hold, and why.",
+   "say": "It checks every fact against the sources your team approved, and gives one answer: clear to say, or hold, and why.",
+   "cap": "It checks every fact | against the sources | your team approved, | and gives one answer: | clear to say, | or hold, and why."
+  },
+  {
+   "id": "L07",
+   "scene": "app",
+   "beat": "sources",
+   "show": "Here's the live app, signed in to a made-up demo team.",
+   "say": "Here's the live app, signed in to a made-up demo team.",
+   "cap": "Here's the live app, | signed in to a made-up demo team."
+  },
+  {
+   "id": "L08",
+   "scene": "app",
+   "beat": "sources",
+   "show": "The team approved five sources. One says Hall B has 80 seats.",
+   "say": "The team approved five sources. One says Hall B has eighty seats.",
+   "cap": "The team approved five sources. | One says Hall B has 80 seats."
+  },
+  {
+   "id": "L09",
+   "scene": "app",
+   "beat": "type",
+   "show": "Meena pastes her post and presses Check.",
+   "say": "Meena pastes her post and presses Check.",
+   "asrOk": [
+    "meena->mina"
+   ],
+   "cap": "Meena pastes her post | and presses Check."
+  },
+  {
+   "id": "L10",
+   "scene": "app",
+   "beat": "hold",
+   "show": "A couple of seconds later, it's a hold.",
+   "say": "A couple of seconds later, it's a hold.",
+   "cap": "A couple of seconds later, | it's a hold."
+  },
+  {
+   "id": "L11",
+   "scene": "app",
+   "beat": "hold",
+   "show": "The date matches. The seat count doesn't, and it shows exactly where.",
+   "say": "The date matches. The seat count doesn't, and it shows exactly where.",
+   "cap": "The date matches. | The seat count doesn't, | and it shows exactly where."
+  },
+  {
+   "id": "L12",
+   "scene": "app",
+   "beat": "fix",
+   "show": "She fixes the number and checks again.",
+   "say": "She fixes the number and checks again.",
+   "cap": "She fixes the number | and checks again."
+  },
+  {
+   "id": "L13",
+   "scene": "app",
+   "beat": "clear",
+   "show": "Now it's clear, with a source line behind every fact.",
+   "say": "Now it's clear, with a source line behind every fact.",
+   "cap": "Now it's clear, | with a source line | behind every fact."
+  },
+  {
+   "id": "L14",
+   "scene": "app",
+   "beat": "publish",
+   "show": "Only a clear post can be published.",
+   "say": "Only a clear post can be published.",
+   "cap": "Only a clear post | can be published."
+  },
+  {
+   "id": "L15",
+   "scene": "app",
+   "beat": "publish",
+   "show": "The server re-checks the exact text and mints a single-use receipt.",
+   "say": "The server re-checks the exact text and mints a single-use receipt.",
+   "asrOk": [
+    "re->_",
+    "checks->rechecks"
+   ],
+   "cap": "The server re-checks the exact text | and mints a single-use receipt."
+  },
+  {
+   "id": "L16",
+   "scene": "app",
+   "beat": "publish",
+   "show": "Then Amazon Bedrock AgentCore Gateway checks that receipt under a Cedar policy, and the post goes out once.",
+   "say": "Then Amazon Bedrock Agent Core Gateway checks that receipt under a Cedar policy, and the post goes out, once.",
+   "cap": "Then Amazon Bedrock AgentCore Gateway | checks that receipt | under a Cedar policy, | and the post goes out once."
+  },
+  {
+   "id": "L17",
+   "scene": "app",
+   "beat": "reuse",
+   "show": "Publish again, and it's refused.",
+   "say": "Publish again, and it's refused.",
+   "cap": "Publish again, | and it's refused."
+  },
+  {
+   "id": "L18",
+   "scene": "app",
+   "beat": "edit",
+   "show": "Change 80 to 800 after the check, and it's refused again. The text no longer matches its receipt.",
+   "say": "Change eighty to eight hundred after the check, and it's refused again. The text no longer matches its receipt.",
+   "cap": "Change 80 to 800 | after the check, | and it's refused again. | The text no longer | matches its receipt."
+  },
+  {
+   "id": "L19",
+   "scene": "aha",
+   "show": "Here's the key idea.",
+   "say": "Here's the key idea.",
+   "cap": "Here's the key idea."
+  },
+  {
+   "id": "L20",
+   "scene": "aha",
+   "show": "Amazon Nova marks each part of the post: who, what, how many, which date.",
+   "say": "Amazon Nova marks each part of the post: who, what, how many, which date.",
+   "cap": "Amazon Nova marks | each part of the post: | who, what, | how many, which date."
+  },
+  {
+   "id": "L21",
+   "scene": "aha",
+   "show": "Then plain code makes the call, slot by slot.",
+   "say": "Then plain code makes the call, slot by slot.",
+   "cap": "Then plain code makes the call, | slot by slot."
+  },
+  {
+   "id": "L22",
+   "scene": "aha",
+   "show": "A wrong guess from the model causes a hold, never a false clear.",
+   "say": "A wrong guess from the model causes a hold, never a false clear.",
+   "cap": "A wrong guess from the model | causes a hold, | never a false clear."
+  },
+  {
+   "id": "L23",
+   "scene": "proof",
+   "show": "On 64 tricky drafts that double or drop one word, Nova alone called 60 of them clear.",
+   "say": "On sixty-four tricky drafts that double or drop one word, Nova alone called sixty of them clear.",
+   "cap": "On 64 tricky drafts | that double or drop one word, | Nova alone called | 60 of them clear."
+  },
+  {
+   "id": "L24",
+   "scene": "proof",
+   "show": "With the code check: zero.",
+   "say": "With the code check, zero.",
+   "cap": "With the code check: zero."
+  },
+  {
+   "id": "L25",
+   "scene": "proof",
+   "show": "The trade-off: it held 17 of 48 correct posts for a second look.",
+   "say": "The trade-off: it held seventeen of forty-eight correct posts for a second look.",
+   "cap": "The trade-off: | it held 17 of 48 correct posts | for a second look."
+  },
+  {
+   "id": "L26",
+   "scene": "arch",
+   "show": "It runs on AWS Amplify Gen 3, in Sydney.",
+   "say": "It runs on AWS Amplify [pause 60] Gen three, in Sydney.",
+   "cap": "It runs on AWS Amplify Gen 3, | in Sydney."
+  },
+  {
+   "id": "L27",
+   "scene": "arch",
+   "show": "The database itself keeps each team to its own sources.",
+   "say": "The database itself keeps each team to its own sources.",
+   "cap": "The database itself | keeps each team | to its own sources."
+  },
+  {
+   "id": "L28",
+   "scene": "arch",
+   "show": "And each check costs a fraction of a cent.",
+   "say": "And each check costs a fraction of a cent.",
+   "cap": "And each check costs | a fraction of a cent."
+  },
+  {
+   "id": "L29",
+   "scene": "close",
+   "show": "ClearToSay. Clear to say, or hold, and why.",
+   "say": "Clear To Say. Clear to say, or hold, and why.",
+   "cap": "ClearToSay. | Clear to say, | or hold, and why."
+  },
+  {
+   "id": "L30",
+   "scene": "close",
+   "show": "Try it at the link below.",
+   "say": "Try it at the link below.",
+   "cap": "Try it at the link below."
+  }
+ ]
+}

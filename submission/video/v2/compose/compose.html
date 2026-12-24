@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>ClearToSay demo compositor</title>
+<style>
+  :root {
+    --bg: #07110e; --ink: #0b1714; --panel: #10201b; --panel2: #142822; --line: rgba(234, 242, 238, .14);
+    --text: #eef4f1; --muted: #9db3aa; --acc: #2fbf86; --acc2: #6fe0b0; --hold: #ef6a49; --amber: #f0b14a;
+    --serif: "Iowan Old Style", Georgia, serif; --sans: "Avenir Next", "Helvetica Neue", Arial, sans-serif; --mono: Menlo, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+  body { font-family: var(--sans); color: var(--text); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+  #stage { position: absolute; inset: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+  .scene { position: absolute; inset: 0; opacity: 0; overflow: hidden; }
+  .abs { position: absolute; }
+  .serif { font-family: var(--serif); }
+  .eyebrow { font: 700 22px/1 var(--sans); letter-spacing: .22em; text-transform: uppercase; color: var(--acc2); }
+  .muted { color: var(--muted); }
+  .credit { position: absolute; left: 56px; bottom: 26px; font: 500 17px/1.3 var(--sans); color: rgba(255, 255, 255, .62); text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
+  .tag { position: absolute; right: 56px; top: 44px; font: 600 19px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .78);
+         border: 1.5px solid rgba(255, 255, 255, .35); padding: 9px 14px; border-radius: 8px; background: rgba(0, 0, 0, .28); }
+
+  /* photos */
+  .photo { position: absolute; inset: -2px; overflow: hidden; }
+  .photo img { position: absolute; left: 50%; top: 50%; transform-origin: 50% 50%; will-change: transform; }
+  .shade { position: absolute; inset: 0; }
+
+  /* captions */
+  #caption { position: absolute; left: 0; right: 0; bottom: 60px; display: flex; justify-content: center; pointer-events: none; z-index: 50; }
+  #caption span { display: inline-block; max-width: 1560px; font: 600 44px/1.25 var(--sans); color: #fff; background: rgba(5, 12, 10, .76);
+                  padding: 11px 26px 13px; border-radius: 14px; box-shadow: 0 10px 34px rgba(0, 0, 0, .35); letter-spacing: .005em; }
+
+  /* live pill */
+  .live { position: absolute; left: 48px; top: 34px; display: flex; align-items: center; gap: 10px; z-index: 40; font: 600 19px/1 var(--sans);
+          background: rgba(5, 12, 10, .82); border: 1.5px solid rgba(111, 224, 176, .5); padding: 9px 15px 9px 13px; border-radius: 999px; color: #fff;
+          box-shadow: 0 8px 26px rgba(0, 0, 0, .3); }
+  .live i { width: 11px; height: 11px; border-radius: 50%; background: #39d98f; box-shadow: 0 0 0 0 rgba(57, 217, 143, .6); }
+  .live code { font: 500 17px/1 var(--mono); color: var(--acc2); }
+  .rt { position: absolute; right: 48px; top: 34px; z-index: 40; font: 600 15px/1 var(--sans); letter-spacing: .09em; text-transform: uppercase; color: rgba(255, 255, 255, .86);
+        background: rgba(5, 12, 10, .82); border: 1.5px solid rgba(255, 255, 255, .22); padding: 11px 14px; border-radius: 9px; }
+  .topfade { position: absolute; left: 0; right: 0; top: 0; height: 150px; pointer-events: none; background: linear-gradient(180deg, rgba(5, 12, 10, .5), rgba(5, 12, 10, 0)); }
+
+  /* cold open */
+  #cn-copy { left: 120px; top: 300px; width: 900px; }
+  #cn-copy h1 { font: 700 96px/1.08 var(--serif); letter-spacing: -.01em; margin-top: 26px; text-shadow: 0 4px 30px rgba(0, 0, 0, .55); }
+  #cn-copy h1 em { font-style: normal; color: var(--acc2); }
+  #cs-vs { left: 0; right: 0; top: 250px; display: flex; justify-content: center; align-items: center; gap: 90px; }
+  .num { text-align: center; width: 520px; padding: 34px 30px 38px; border-radius: 26px; background: rgba(6, 12, 10, .72); border: 2px solid rgba(255, 255, 255, .12);
+         box-shadow: 0 24px 60px rgba(0, 0, 0, .45); }
+  .num .lab { font: 700 24px/1 var(--sans); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
+  .num .big { font: 700 250px/1 var(--serif); margin: 16px 0 4px; letter-spacing: -.02em; }
+  .num .unit { font: 600 40px/1 var(--sans); color: #e8efe9; }
+  .num.poster .big { color: var(--hold); } .num.poster { border-color: rgba(239, 106, 73, .55); }
+  .num.venue .big { color: var(--acc2); } .num.venue { border-color: rgba(111, 224, 176, .55); }
+  #cs-ne { font: 700 120px/1 var(--serif); color: rgba(255, 255, 255, .85); }
+  #cm-head { left: 0; right: 0; top: 92px; text-align: center; }
+  #cm-head .t { font: 700 58px/1.1 var(--serif); }
+  #cm-head .s { font: 600 28px/1.3 var(--sans); color: var(--muted); margin-top: 12px; }
+  #cm-svg { left: 360px; top: 230px; }
+  #cm-label { left: 0; right: 0; top: 846px; text-align: center; font: 700 46px/1 var(--sans); color: var(--hold); }
+
+  /* title */
+  #s-title { background: radial-gradient(1200px 700px at 50% 38%, #1d4a3c 0%, rgba(11, 23, 20, 0) 65%), var(--ink); }
+  #ti-logo { left: 50%; top: 250px; width: 150px; height: 150px; margin-left: -75px; }
+  #ti-word { left: 0; right: 0; top: 440px; text-align: center; font: 800 150px/1 var(--sans); letter-spacing: -.02em; }
+  #ti-word b { color: var(--acc2); font-weight: 800; }
+  #ti-tag { left: 0; right: 0; top: 625px; text-align: center; font: 500 50px/1 var(--serif); font-style: italic; color: #d9e6df; }
+  #ti-comp { left: 0; right: 0; top: 760px; text-align: center; font: 600 32px/1 var(--sans); color: var(--muted); letter-spacing: .02em; }
+
+  /* camera scenes */
+  .cam { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+  .cam img { position: absolute; left: 0; top: 0; display: block; }
+  .glow { position: absolute; border-radius: 12px; border: 3px solid var(--acc2); box-shadow: 0 0 0 4px rgba(111, 224, 176, .2), 0 0 28px rgba(111, 224, 176, .45); opacity: 0; }
+  .glow.hold { border-color: var(--hold); border-width: 2.5px; box-shadow: 0 0 0 3px rgba(239, 106, 73, .18), 0 0 22px rgba(239, 106, 73, .45); border-radius: 50%; }
+  .edge { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(1400px 900px at 50% 50%, rgba(0, 0, 0, 0) 60%, rgba(0, 0, 0, .28) 100%); }
+
+  /* explainer cards */
+  .card { background: radial-gradient(1300px 800px at 72% 0%, #173a30 0%, rgba(11, 23, 20, 0) 60%), var(--ink); }
+  .head { left: 140px; top: 88px; }
+  .head h2 { font: 700 70px/1.05 var(--serif); margin-top: 18px; letter-spacing: -.005em; }
+  .head h2 em { font-style: normal; color: var(--acc2); }
+  .step-l { font: 700 25px/1 var(--sans); color: var(--muted); letter-spacing: .04em; display: flex; align-items: center; gap: 14px; }
+  .step-l b { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: rgba(47, 191, 134, .16); color: var(--acc2); font-size: 22px; }
+  #ah-1 { left: 140px; top: 290px; width: 1640px; }
+  #ah-sent { margin-top: 26px; position: relative; font: 600 52px/1 var(--sans); white-space: nowrap; height: 132px; }
+  #ah-sent .w { position: relative; display: inline-block; }
+  #ah-sent .w u { position: absolute; left: -4px; right: -4px; bottom: -16px; height: 7px; border-radius: 4px; text-decoration: none; transform-origin: 0 50%; transform: scaleX(0); }
+  #ah-sent .w s { position: absolute; left: 0; top: 74px; font: 700 19px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; text-decoration: none; white-space: nowrap; opacity: 0; }
+  .r-who u { background: #7fb7ff; } .r-who s { color: #9cc7ff; }
+  .r-what u { background: #c8a4ff; } .r-what s { color: #d8bfff; }
+  .r-date u { background: var(--amber); } .r-date s { color: var(--amber); }
+  .r-num u { background: var(--hold); } .r-num s { color: #ff9a80; }
+  #ah-2 { left: 140px; top: 512px; width: 1640px; }
+  .cmp { display: grid; grid-template-columns: 640px 120px 640px 210px; align-items: center; gap: 0 22px; margin-top: 22px; }
+  .cmp .q { font: 600 32px/1.2 var(--sans); padding: 18px 24px; border-radius: 14px; background: var(--panel2); border: 1.5px solid var(--line); }
+  .cmp .q small { display: block; font: 700 15px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+  .cmp .op { text-align: center; font: 700 30px/1 var(--sans); }
+  .cmp .op b { display: block; font: 700 54px/1 var(--serif); margin-bottom: 6px; }
+  .cmp .ok { color: var(--acc2); } .cmp .no { color: var(--hold); }
+  .cmp mark { background: rgba(239, 106, 73, .28); color: #ffd2c5; border-radius: 6px; padding: 0 6px; }
+  .badge { display: inline-flex; align-items: center; gap: 10px; font: 800 28px/1 var(--sans); letter-spacing: .08em; padding: 14px 20px; border-radius: 12px; color: #fff; }
+  .badge.hold { background: #c2462a; } .badge.clear { background: #148a5c; }
+  #ah-3 { left: 140px; top: 832px; display: flex; align-items: center; gap: 22px; font: 600 38px/1.2 var(--sans); }
+  #ah-3 .shield { width: 58px; height: 58px; }
+  #ah-3 em { font-style: normal; color: var(--acc2); }
+
+  #pr-grids { left: 140px; top: 280px; display: flex; gap: 110px; }
+  .grid h3 { font: 700 30px/1 var(--sans); margin-bottom: 22px; }
+  .grid .cnt { font: 700 88px/1 var(--serif); margin-top: 20px; display: flex; align-items: baseline; }
+  .grid .cnt small { font: 600 28px/1 var(--sans); color: var(--muted); margin-left: 16px; letter-spacing: 0; }
+  #pr-trade { left: 1205px; top: 280px; width: 600px; }
+  #pr-trade h3 { font: 700 30px/1.2 var(--sans); margin-bottom: 22px; }
+  #pr-trade .cnt { font: 700 88px/1 var(--serif); color: var(--amber); margin-top: 20px; display: flex; align-items: baseline; }
+  #pr-trade .cnt small { font: 600 30px/1 var(--sans); color: var(--muted); margin-left: 14px; }
+  #pr-foot { left: 140px; top: 850px; width: 1640px; font: 500 21px/1.4 var(--sans); color: var(--muted); }
+
+  .box { position: absolute; border-radius: 18px; background: var(--panel2); border: 2px solid var(--line); padding: 20px 24px; box-shadow: 0 18px 44px rgba(0, 0, 0, .3); }
+  .box h4 { font: 700 30px/1.15 var(--sans); }
+  .box p { font: 500 22px/1.3 var(--sans); color: var(--muted); margin-top: 8px; }
+  .box .chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .box .chip { font: 600 21px/1 var(--sans); padding: 10px 14px; border-radius: 999px; background: rgba(255, 255, 255, .06); border: 1.5px solid var(--line); color: #dfe9e4; }
+  .box.amp { border-color: rgba(111, 224, 176, .45); background: linear-gradient(180deg, rgba(47, 191, 134, .12), rgba(20, 40, 34, .9)); }
+  .box .pin { position: absolute; right: 20px; top: 20px; font: 600 19px/1 var(--mono); color: var(--acc2); }
+  #ar-svg { left: 0; top: 0; }
+  #ar-cost { left: 140px; top: 846px; display: flex; gap: 16px; }
+  #ar-cost .c { font: 600 25px/1 var(--sans); padding: 15px 20px; border-radius: 12px; background: rgba(240, 177, 74, .12); border: 1.5px solid rgba(240, 177, 74, .5); color: #ffe1ad; }
+  #ar-cost .c.g { background: rgba(255, 255, 255, .05); border-color: var(--line); color: #dfe9e4; }
+
+  #s-close { background: radial-gradient(1200px 760px at 50% 34%, #1d4a3c 0%, rgba(11, 23, 20, 0) 66%), var(--ink); }
+  #cl-logo { left: 50%; top: 150px; width: 128px; height: 128px; margin-left: -64px; }
+  #cl-word { left: 0; right: 0; top: 312px; text-align: center; font: 800 132px/1 var(--sans); letter-spacing: -.02em; }
+  #cl-word b { color: var(--acc2); font-weight: 800; }
+  #cl-tag { left: 0; right: 0; top: 480px; text-align: center; font: 500 46px/1 var(--serif); font-style: italic; color: #d9e6df; }
+  #cl-url { left: 0; right: 0; top: 586px; text-align: center; font: 600 40px/1 var(--mono); color: var(--acc2); }
+  #cl-hash { left: 0; right: 0; top: 660px; text-align: center; font: 700 34px/1 var(--sans); color: #fff; }
+  #cl-built { left: 0; right: 0; top: 735px; text-align: center; font: 500 27px/1.3 var(--sans); color: var(--muted); }
+  #cl-credits { left: 160px; right: 160px; top: 860px; text-align: center; font: 500 18px/1.55 var(--sans); color: rgba(234, 242, 238, .58); }
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <section class="scene" id="s-cold-night">
+    <div class="photo"><img id="ph-night" src="" alt="" /></div>
+    <div class="shade" style="background: linear-gradient(90deg, rgba(4,9,8,.88) 0%, rgba(4,9,8,.62) 42%, rgba(4,9,8,.06) 72%), linear-gradient(0deg, rgba(4,9,8,.55), rgba(4,9,8,0) 35%);"></div>
+    <div class="abs" id="cn-copy">
+      <div class="eyebrow" id="cn-eye">Friday · 9:50 pm</div>
+      <h1><span id="cn-1" style="display:inline-block">One post.</span><br /><span id="cn-2" style="display:inline-block"><em>4,000</em> members.</span></h1>
+    </div>
+    <div class="tag">Synthetic scenario</div>
+    <div class="credit">Photo: Jay Wennington, CC0 (Unsplash), via Wikimedia Commons</div>
+  </section>
+
+  <section class="scene" id="s-cold-seats">
+    <div class="photo"><img id="ph-seats" src="" alt="" /></div>
+    <div class="shade" style="background: radial-gradient(1200px 700px at 50% 52%, rgba(4,9,8,.5), rgba(4,9,8,.82));"></div>
+    <div class="abs" id="cs-vs">
+      <div class="num poster" id="cs-120"><div class="lab">The poster</div><div class="big">120</div><div class="unit">seats</div></div>
+      <div id="cs-ne">≠</div>
+      <div class="num venue" id="cs-80"><div class="lab">The venue's email</div><div class="big">80</div><div class="unit">seats</div></div>
+    </div>
+    <div class="tag">Synthetic scenario</div>
+    <div class="credit">Photo: Phil Roeder, CC BY 2.0, via Wikimedia Commons</div>
+  </section>
+
+  <section class="scene" id="s-cold-map">
+    <div class="photo"><img id="ph-hall" src="" alt="" style="filter: blur(9px) brightness(.32) saturate(.8);" /></div>
+    <div class="abs" id="cm-head"><div class="t">Hall B</div><div class="s">80 seats. The poster promised 120.</div></div>
+    <svg class="abs" id="cm-svg" width="1200" height="590" viewBox="0 0 1200 590"></svg>
+    <div class="abs" id="cm-label">40 people with nowhere to sit</div>
+    <div class="tag">Synthetic scenario</div>
+    <div class="credit">Photo: LAMBGRABUSAM 73820T ONFAT, CC BY-SA 4.0, via Wikimedia Commons (blurred)</div>
+  </section>
+
+  <section class="scene" id="s-title">
+    <svg class="abs" id="ti-logo" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#1e9e6c" /><path id="ti-check" d="M9 16.5l5 5 9-11" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+    <div class="abs" id="ti-word">Clear<b>To</b>Say</div>
+    <div class="abs" id="ti-tag">clear to say, or hold, and why</div>
+    <div class="abs" id="ti-comp">Built for the AWS Amplify Your Ideas Competition</div>
+  </section>
+
+  <section class="scene" id="s-landing">
+    <div class="cam" id="la-cam"><img id="la-img" src="" alt="" /></div>
+    <div class="edge"></div>
+    <div class="live" style="top: 116px"><i></i>Live on AWS Amplify <code>preview-h2hs--cleartosay.amplify.app</code></div>
+  </section>
+
+  <section class="scene" id="s-app">
+    <div class="cam" id="ap-cam"><img id="ap-img" src="" alt="" /><div id="ap-glows"></div></div>
+    <div class="edge"></div><div class="topfade"></div>
+    <div class="live"><i></i>Live on AWS Amplify <code>preview-h2hs--cleartosay.amplify.app</code></div>
+    <div class="rt">Real time · synthetic team · email blurred</div>
+  </section>
+
+  <section class="scene card" id="s-aha">
+    <div class="abs head"><div class="eyebrow">How it decides</div><h2>The model reads. <em>The code decides.</em></h2></div>
+    <div class="abs" id="ah-1">
+      <div class="step-l"><b>1</b>Amazon Nova 2 Lite marks the parts of the post</div>
+      <div id="ah-sent"></div>
+    </div>
+    <div class="abs" id="ah-2">
+      <div class="step-l"><b>2</b>Plain code compares every slot with an approved source</div>
+      <div class="cmp" id="ah-rowA">
+        <div class="q"><small>Draft</small>The meetup is on 23 January 2027</div>
+        <div class="op ok"><b>=</b>date</div>
+        <div class="q"><small>Approved source</small>The meetup is on 23 January 2027.</div>
+        <div><span class="badge clear">✓ MATCH</span></div>
+      </div>
+      <div class="cmp" id="ah-rowB" style="margin-top:16px">
+        <div class="q"><small>Draft</small>Hall B has <mark>120</mark> seats</div>
+        <div class="op no"><b>≠</b>number</div>
+        <div class="q"><small>Approved source</small>Hall B has <mark>80</mark> seats.</div>
+        <div><span class="badge hold">❚❚ HOLD</span></div>
+      </div>
+    </div>
+    <div class="abs" id="ah-3">
+      <svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6z" fill="rgba(47,191,134,.18)" stroke="#6fe0b0" stroke-width="1.6" stroke-linejoin="round"/><path d="M8.3 12.2l2.6 2.6 5-5.6" fill="none" stroke="#6fe0b0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>A wrong guess from the model can only cause a hold. <em id="ah-never">Never a false CLEAR.</em></span>
+    </div>
+  </section>
+
+  <section class="scene card" id="s-proof">
+    <div class="abs head"><div class="eyebrow">Tested</div><h2>64 tricky drafts. <em>Labels set before the run.</em></h2></div>
+    <div class="abs" id="pr-grids">
+      <div class="grid"><h3>Amazon Nova 2 Lite alone</h3><svg id="pr-g1" width="360" height="360" viewBox="0 0 360 360"></svg><div class="cnt" id="pr-c1">0<small>called clear</small></div></div>
+      <div class="grid"><h3>Nova + the code check</h3><svg id="pr-g2" width="360" height="360" viewBox="0 0 360 360"></svg><div class="cnt" id="pr-c2" style="color:var(--acc2)">0<small>called clear</small></div></div>
+    </div>
+    <div class="abs" id="pr-trade"><h3>The trade-off: correct posts held for a second look</h3><svg id="pr-g3" width="440" height="330" viewBox="0 0 440 330"></svg><div class="cnt" id="pr-c3">17<small>of 48</small></div></div>
+    <div class="abs" id="pr-foot">The 112 labelled cases of red-team round 38: 64 attacks that double or drop one word, and 48 correct posts. One pass with live Amazon Nova 2 Lite, 23 Dec 2026 (compare/RESULT-64.md). Coral: an attack called clear. Green ring: held.</div>
+  </section>
+
+  <section class="scene card" id="s-arch">
+    <div class="abs head"><div class="eyebrow">Runs on AWS</div><h2>Built on <em>AWS Amplify Gen 3</em></h2></div>
+    <svg class="abs" id="ar-svg" width="1920" height="1080" viewBox="0 0 1920 1080"></svg>
+    <div class="box" id="ar-browser" style="left:140px; top:330px; width:250px; height:210px"><h4>Browser</h4><p>The page never decides a verdict and holds no AWS keys</p></div>
+    <div class="box amp" id="ar-amp" style="left:470px; top:300px; width:780px; height:270px"><h4>AWS Amplify Gen 3</h4><span class="pin" id="ar-pin">ap-southeast-2 · Sydney</span>
+      <div class="chips"><span class="chip" id="ar-c1">Hosting</span><span class="chip" id="ar-c2">Managed sign-in</span><span class="chip" id="ar-c3">Postgres + row level security</span><span class="chip" id="ar-c4">Node /api server</span><span class="chip" id="ar-c5">Check quota: 100 a day</span></div></div>
+    <div class="box" id="ar-nova" style="left:1330px; top:300px; width:450px; height:125px"><h4>Amazon Nova 2 Lite</h4><p>on Amazon Bedrock: marks the words</p></div>
+    <div class="box" id="ar-ver" style="left:1330px; top:445px; width:450px; height:125px"><h4>Verifier</h4><p>plain code: CLEAR or HOLD</p></div>
+    <div class="box" id="ar-rec" style="left:470px; top:625px; width:560px; height:190px"><h4>Receipt</h4><p>AWS Lambda re-checks the exact text, then a single-use receipt in Amazon DynamoDB</p></div>
+    <div class="box" id="ar-gw" style="left:1110px; top:625px; width:670px; height:190px"><h4>Amazon Bedrock AgentCore Gateway</h4><p>Cedar policy in enforce mode: publish only after a CLEAR check of this receipt</p></div>
+    <div class="abs" id="ar-cost"><span class="c">Amazon Nova: about $0.003 per check (estimate)</span><span class="c g">Capped at 3,000 Nova calls a month</span></div>
+  </section>
+
+  <section class="scene" id="s-close">
+    <svg class="abs" id="cl-logo" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#1e9e6c" /><path d="M9 16.5l5 5 9-11" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+    <div class="abs" id="cl-word">Clear<b>To</b>Say</div>
+    <div class="abs" id="cl-tag">clear to say, or hold, and why</div>
+    <div class="abs" id="cl-url">preview-h2hs--cleartosay.amplify.app</div>
+    <div class="abs" id="cl-hash">#AWSAmplifyCompetition</div>
+    <div class="abs" id="cl-built">Built with AWS Amplify Gen 3, Amazon Nova 2 Lite on Amazon Bedrock, and Amazon Bedrock AgentCore Gateway</div>
+    <div class="abs" id="cl-credits"></div>
+  </section>
+
+  <div id="caption"><span id="cap"></span></div>
+</div>
+<script src="compose.js"></script>
+</body>
+</html>

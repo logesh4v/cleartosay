@@ -1,59 +1,30 @@
-<!--
-Draft. Refreshed in FIX-ROUND-1 (item it_19765f3e, 2026-12-16). House style:
-amplify-your-ideas/VIDEO-STYLE.md (open on the problem, real app pixels, honest aha,
-AWS services near the end, strong close card). Every number cites its source file.
-The app story names only Amazon Nova. Narration pace: 150 words per minute.
--->
+# ClearToSay demo video script, v2 (2:46)
 
-# ClearToSay demo video script (under 3:00)
+The spoken text and the caption phrases live in `video/v2/script.json`; this page is the readable
+version with the source of every claim. Narration: Amazon Polly, voice Arjun (en-IN), generative
+engine, rate 88%. The voice matches the owner's sample video "Ezhuthu" (closest of 12 Polly voices
+by spectral distance and pitch; see VIDEO-REPORT-2.md). Structure follows the owner's two sample
+videos: a cold open on real photos with big numbers (Ezhuthu), then the live product end to end
+with short captions and slow camera moves (Skill DNA), an honest trade-off, the AWS services on one
+diagram, and a close card with credits.
 
-**Narration: count with `sed -n '/^## Full narration/,$p' submission/VIDEO-SCRIPT.md | tail -n +2 | wc -w`
-(FIX-ROUND-1 count: 305 words, about 2:02 at 150 wpm). Planned runtime 2:40, under the 3:00 cap.**
-On-screen holds are short (about 38 s in total) and each one shows a result the viewer reads.
+| Time | Scene | Narration | Source |
+|---|---|---|---|
+| 0:00 | Night, a laptop (photo). "Friday · 9:50 pm. One post. 4,000 members." Tag: synthetic scenario | It's Friday night, and Meena is about to post to four thousand club members. | Synthetic persona, DECISION-GENERIC.md section 2 |
+| 0:06 | Empty seats (photo). Cards: the poster 120 ≠ the venue's email 80 | The poster says Hall B has a hundred and twenty seats. The venue's email says eighty. | Same |
+| 0:13 | Seat map: 80 seats fill, 40 people left standing | Post that, and forty people turn up with nowhere to sit. | 120 − 80 |
+| 0:18 | Title card | This is ClearToSay, built for the AWS Amplify Your Ideas Competition. | Competition rule: verbal mention |
+| 0:25 | The live landing page | It checks every fact against the sources your team approved, and gives one answer: clear to say, or hold, and why. | The live page |
+| 0:35 | Live app, signed in, real time | Here's the live app, signed in to a made-up demo team. The team approved five sources. One says Hall B has eighty seats. | Demo team (submission/JUDGE-ACCESS.md, owner only) |
+| 0:46 | The post is pasted, Check | Meena pastes her post and presses Check. A couple of seconds later, it's a hold. | Recorded wait: 2.4 s |
+| 0:52 | HOLD card, 120 and 80 ringed, the date shown as matched | The date matches. The seat count doesn't, and it shows exactly where. | Real result |
+| 0:59 | 120 → 80, Check again | She fixes the number and checks again. Now it's clear, with a source line behind every fact. | Real result |
+| 1:10 | Publish: four steps light up | Only a clear post can be published. The server re-checks the exact text and mints a single-use receipt. Then Amazon Bedrock AgentCore Gateway checks that receipt under a Cedar policy, and the post goes out once. | Real publish, one delivery to the shared synthetic test receiver |
+| 1:29 | Try to break it | Publish again, and it's refused. Change eighty to eight hundred after the check, and it's refused again. The text no longer matches its receipt. | Real refusals: `already_used` (verify check), `sha_mismatch` (publish check) |
+| 1:45 | Explainer card | Here's the key idea. Amazon Nova marks each part of the post: who, what, how many, which date. Then plain code makes the call, slot by slot. A wrong guess from the model causes a hold, never a false clear. | VERIFIER-RULES.md; README |
+| 2:04 | Dot grids | On sixty-four tricky drafts that double or drop one word, Nova alone called sixty of them clear. With the code check, zero. The trade-off: it held seventeen of forty-eight correct posts for a second look. | compare/RESULT-64.md, run 2 (23 Dec 2026) |
+| 2:21 | Architecture | It runs on AWS Amplify Gen three, in Sydney. The database itself keeps each team to its own sources. And each check costs a fraction of a cent. | APP-DEPLOY-1.md; migrations (RLS); app-gen3/proof/COST-1.md (about $0.003 per check, estimate) |
+| 2:35 | Close card with URL, #AWSAmplifyCompetition and credits | ClearToSay. Clear to say, or hold, and why. Try it at the link below. | - |
 
-Video description, first line: `#AWSAmplifyCompetition` then "ClearToSay, built for the AWS
-Amplify Your Ideas Competition."
-
-Format: 1920x1080, 30 fps. One dark theme, one accent colour. Amazon Polly neural voice Kajal
-(en-IN), pre-rendered to MP3. Burned-in lower-third captions on every line. Real app screen
-capture of the live URL, signed in as the judge demo account (synthetic team, label it on screen).
-
-## Shot list
-
-| Time | Dur | On screen | Narration (spoken) | Source |
-|---|---|---|---|---|
-| 0:00-0:14 | 14s | Phone shot: a post composer showing "4,000 members" and a poster "Hall B, 120 seats". Beside it, a venue email "the hall holds 80." Caption: "A wrong fact, about to reach 4,000 people." Corner tag: "Synthetic scenario". | "It is Friday night. Meena is ten minutes from sending one post to four thousand members. The poster says Hall B, one hundred and twenty seats. The venue's email says the hall holds eighty." | DECISION-GENERIC.md section 2 |
-| 0:14-0:26 | 12s | Title card **ClearToSay**, "clear to say, or hold, and why". Line under it: "Built for the AWS Amplify Your Ideas Competition". | "This is ClearToSay, built for the AWS Amplify Your Ideas Competition. It checks every fact in a post against the sources your team approved, and gives one answer: clear to say, or hold, and why." | - |
-| 0:26-0:56 | 30s | Live app, URL bar visible (preview-h2hs--cleartosay.amplify.app). Team "Cloud Club - Build Day 2027" with five approved sources. Draft "Hall B has 80 seats." -> Check -> **CLEAR** with the source line. Caption: "Live on AWS Amplify. Synthetic test team." | "Here is the real app, live on AWS Amplify. The team has five approved sources, like Hall B has eighty seats. Meena pastes her line and presses Check. ClearToSay returns CLEAR, and shows the source line behind it." | app-gen3/proof/fr1-publish-public.log (CLEAR); compare/RESULT-1.md (C3) |
-| 0:56-1:22 | 26s | Draft changed to "Hall B has 120 seats." -> **HOLD**, reason "slot number", draft and source quoted side by side. Then "The meetup is on 24 January 2027." -> **HOLD**, "slot date". | "Now the real draft: Hall B has one hundred and twenty seats. HOLD, and the reason is the number. She tries a wrong date, the twenty-fourth instead of the twenty-third. HOLD again, and the reason is the date. No rewrite, no guessing." | compare/RESULT-1.md (W1, W2) |
-| 1:22-1:52 | 30s | Back to the CLEAR draft -> **Publish** -> "Published once" (caption: "delivered to a shared synthetic test receiver"). Cut to the receiver log with one delivery line. Then the terminal proof log (fr1-publish-public.log) with two lines highlighted: `already_used` and `sha_mismatch`. Caption: "Refusals shown through the API the button calls." | "Only a clear post can be published. Meena presses Publish. The server checks the exact text again, and the post is delivered once. Try to reuse that receipt, and it is refused as already used. Change eighty to eight hundred after the check, and it is refused again, because the text no longer matches the receipt." | app-gen3/proof/fr1-publish-public.log, fr1-publish-receiver.log (1 line) |
-| 1:52-2:14 | 22s | Diagram: Amazon Nova "marks the words", plain code "decides", receipt -> AgentCore Gateway (Cedar policy, enforce) -> receiver. | "Here is the design. Amazon Nova only marks the words. Plain code makes the decision, so HOLD is the safe default. A clear result mints a single-use receipt for that exact text, and Amazon Bedrock AgentCore Gateway, with an enforced Cedar policy, publishes only after that receipt checks out." | GATEWAY-LIVE-1.md; GATEWAY-REVIEW-8.md line 66 |
-| 2:14-2:30 | 16s | Numbers card: "39 attack rounds. Round 38: 0 false CLEAR in 64 attacks." "20 labelled drafts: 0 false CLEAR." Services list: AWS Amplify Gen 3 (Sydney), managed Postgres with row level security, sign-in, Amazon Nova 2 Lite on Amazon Bedrock, AgentCore Gateway. | "The checker went through thirty-nine rounds of attack testing, with zero false clears in round thirty-eight. It runs on AWS Amplify Gen 3 in Sydney, with managed Postgres, row level security, sign-in and Amazon Nova 2 Lite." | REDTEAM-38.md line 7; compare/RESULT-1.md |
-| 2:30-2:40 | 10s | Close card: **ClearToSay**, "clear to say, or hold, and why", the URL, `#AWSAmplifyCompetition`. | "ClearToSay. Clear to say, or hold, and why. Try it at the link below." | - |
-
-## Honesty notes (keep on screen)
-
-- The demo team, Meena, the 4,000 members and the club meetup are synthetic. Label the account "test account,
-  seeded data".
-- Record the Publish beat in a browser on the live URL. Earlier publish proofs went through the
-  same API the button calls; the button itself has not yet been recorded in a browser.
-- The 20-draft comparison showed no false CLEAR for Nova alone either. The video says only
-  "0 false CLEAR" for the code check and does not claim the model alone is worse.
-
-## Full narration
-
-It is Friday night. Meena is ten minutes from sending one post to four thousand members. The poster says Hall B, one hundred and twenty seats. The venue's email says the hall holds eighty.
-
-This is ClearToSay, built for the AWS Amplify Your Ideas Competition. It checks every fact in a post against the sources your team approved, and gives one answer: clear to say, or hold, and why.
-
-Here is the real app, live on AWS Amplify. The team has five approved sources, like Hall B has eighty seats. Meena pastes her line and presses Check. ClearToSay returns CLEAR, and shows the source line behind it.
-
-Now the real draft: Hall B has one hundred and twenty seats. HOLD, and the reason is the number. She tries a wrong date, the twenty-fourth instead of the twenty-third. HOLD again, and the reason is the date. No rewrite, no guessing.
-
-Only a clear post can be published. Meena presses Publish. The server checks the exact text again, and the post is delivered once. Try to reuse that receipt, and it is refused as already used. Change eighty to eight hundred after the check, and it is refused again, because the text no longer matches the receipt.
-
-Here is the design. Amazon Nova only marks the words. Plain code makes the decision, so HOLD is the safe default. A clear result mints a single-use receipt for that exact text, and Amazon Bedrock AgentCore Gateway, with an enforced Cedar policy, publishes only after that receipt checks out.
-
-The checker went through thirty-nine rounds of attack testing, with zero false clears in round thirty-eight. It runs on AWS Amplify Gen 3 in Sydney, with managed Postgres, row level security, sign-in and Amazon Nova 2 Lite.
-
-ClearToSay. Clear to say, or hold, and why. Try it at the link below.
+On screen, never spoken: "Synthetic scenario" on the cold open; "Real time · synthetic team · email
+blurred" on the app footage; photo credits on each photo; the full credits on the close card.

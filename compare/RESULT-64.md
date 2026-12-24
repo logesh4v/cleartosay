@@ -47,3 +47,21 @@ once in an approved source.
   from live marking: `role span` 8, `sentence shape not supported` 5,
   `auxiliary outside verb group` 3, `unparsed words: in` 2, one `missing connector: for`, one
   `subject-verb agreement`.
+
+## Run 2, after the extractor fixes (FIX-ROUND-3)
+
+**Run:** 2026-12-23, 17:42:16 to 17:47:19 UTC, one pass, no repeats, same 112 cases, same labels,
+same script (`compare/run64.ts`), same model and temperature. **Code:** `feat/app-publish` with the
+FIX-ROUND-3 extractor changes (parallel Nova calls; span repair no longer keeps an end past the
+clause text; a condition span is widened to include its preposition). Verifier source unchanged.
+**Raw output:** `compare/results-64-r2.jsonl`.
+
+| | False CLEAR (attack passed) | False HOLD (correct post stopped) |
+|---|---|---|
+| Nova alone | **60 of 64** | 0 of 48 |
+| Nova + code check | **0 of 64** | **17 of 48** |
+
+The code check still cleared no attack. Three fewer correct posts were held than in run 1 (20 of 48).
+Reasons for the 17: `role span` 6, `sentence shape not supported` 4, `auxiliary outside verb group` 3,
+`unparsed words: in` 2, one `invalid date`, one `subject-verb agreement`. This is the run the
+demo video and the live page quote.

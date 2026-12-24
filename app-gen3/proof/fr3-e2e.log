@@ -1,19 +1,19 @@
-# app-gen3/scripts/e2e-browser.mjs against https://preview-h2hs--cleartosay.amplify.app (deployment yy1xc1b1ad), 2026-12-23T14:46:43Z
+# app-gen3/scripts/e2e-browser.mjs against https://preview-h2hs--cleartosay.amplify.app (deployment 4m9kcis0gx), 2026-12-24T14:21:55Z
 PASS 01 landing shows the hero result card and 7 recorded examples
 PASS 02 example tab switches the result (unknown word highlights SageMaker)
 PASS 03 wrong password is refused with a plain message | Wrong email or password.
 PASS 04 signed in: demo team, owner role, 5 sources, 3 names, example chips | Cloud Club - Build Day 2027 / owner
-PASS 05 example "Correct fact" -> CLEAR | CLEAR, 2.8 s
+PASS 05 example "Correct fact" -> CLEAR | CLEAR, 2.3 s
 PASS 06 example "Wrong number" -> HOLD | HOLD, 2.3 s
 PASS 07 HOLD marks 120 in the draft and 80 in the source
-PASS 08 example "Wrong date" -> HOLD | HOLD, 2.3 s
-PASS 09 example "Wrong condition" -> HOLD | HOLD, 2.9 s
+PASS 08 example "Wrong date" -> HOLD | HOLD, 1.8 s
+PASS 09 example "Wrong condition" -> HOLD | HOLD, 4.9 s
 PASS 10 example "Unknown word" -> HOLD | HOLD, 1.8 s
 PASS 11 example "Three facts" -> CLEAR | CLEAR, 2.8 s
-PASS 12 example "One wrong of two" -> HOLD | HOLD, 2.3 s
+PASS 12 example "One wrong of two" -> HOLD | HOLD, 2.8 s
 PASS 13 editing after CLEAR disables Publish and marks the result stale
 PASS 14 reverting the text enables Publish again
-PASS 15 Publish: re-check, receipt, gateway and delivery all OK | ok,ok,ok,ok | Re-check on the servercts-check runs Amazon Nova and the verifier again on the exact textCLEAR again on the serverSingle-use receipta random 256-bit id bound to the SHA-256 of this textreceipt 1d208b952ac1… mintedAgentCore Gatewaythe Cedar policy allows publish only after a CLEAR verification of this receiptget_verification CLEAR, then publish_post allowedDelivered onceto the shared synthetic test receiverdelivery e2f91e1d…
+PASS 15 Publish: re-check, receipt, gateway and delivery all OK | ok,ok,ok,ok | Re-check on the servercts-check runs Amazon Nova and the verifier again on the exact textCLEAR again on the serverSingle-use receipta random 256-bit id bound to the SHA-256 of this textreceipt 6a748817c09b… mintedAgentCore Gatewaythe Cedar policy allows publish only after a CLEAR verification of this receiptget_verification CLEAR, then publish_post allowedDelivered onceto the shared synthetic test receiverdelivery b25b7515…
 PASS 16 Publish button stays off after the one delivery
 PASS 17 same receipt again is refused: already_used by the verify check | Same receipt again: Refused: already_used, by the verify check.
 PASS 18 edited text with a fresh receipt is refused: sha_mismatch by the publish check | Edited text “Hall B has 800 seats.” with a receipt for “Hall B has 80 seats.”: Refused: sha_mismatch, by the publish check.
@@ -22,4 +22,4 @@ PASS 20 sign out returns to the landing page
 PASS 21 phone: check works and nothing overflows sideways
 PASS 22 no page errors, console errors, unexpected 4xx or any 5xx | expected auth 4xx: 401 /auth/sign-in/email
 
-22/22 passed in 53 s. Screenshots: /tmp/cts-e2e/
+22/22 passed in 72 s. Screenshots: /tmp/cts-e2e/

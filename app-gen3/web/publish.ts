@@ -119,10 +119,13 @@ async function onPublish(): Promise<void> {
 
 // ---- try to break it ------------------------------------------------------------
 
-// The same draft with its first number changed (80 -> 800), or a sentence added.
+// The same draft with its last number changed (80 -> 800), or a sentence
+// added. The last number, so "The meetup is on 23 January 2027. Hall B has 80
+// seats." becomes "... Hall B has 800 seats." rather than "230 January".
 export function tampered(s: string): string {
-  const m = /\d+/.exec(s);
-  if (m) return s.slice(0, m.index + m[0].length) + "0" + s.slice(m.index + m[0].length);
+  const all = [...s.matchAll(/\d+/g)];
+  const m = all[all.length - 1];
+  if (m && m.index !== undefined) return s.slice(0, m.index + m[0].length) + "0" + s.slice(m.index + m[0].length);
   return `${s.replace(/\s+$/, "")} Free entry for everyone.`;
 }
 

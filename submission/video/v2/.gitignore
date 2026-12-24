@@ -1,0 +1,6 @@
+node_modules/
+work/
+*.mp3
+*.wav
+*.webm
+timeline.json

@@ -57,7 +57,8 @@ on 21 Dec found the backend and the verdicts working, but:
 2. The free plan pauses an unused backend after 7 idle days, and the judging runs 16 Jan to 12 Feb.
    Nothing keeps it awake yet; `aws amplifygen3 backend resume --app cleartosay --env preview`
    wakes it.
-3. The demo video (`submission/CLEARTOSAY-DEMO.mp4`) shows the old page; its recorder needs the
-   new selectors. Waiting for the owner's sample video.
+3. Done after this round: the demo video was remade on the new page (`submission/VIDEO-REPORT-2.md`).
+   A 23 Dec re-run of the 112-case comparison after these fixes held 17 of 48 correct posts (was 20);
+   the page, README and article quote it (`compare/RESULT-64.md`, run 2).
 4. Judges share one owner account on the demo team, so a judge can change its sources for the
    next judge (removal now lets them undo it; a copied team avoids it).

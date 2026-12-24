@@ -1,0 +1,10 @@
+{
+  "name": "cleartosay-demo-video-v2",
+  "private": true,
+  "type": "module",
+  "description": "Builds the ClearToSay demo video: Polly narration (checked with Transcribe), a live screen recording of the app, a frame-by-frame HTML compositor and an ffmpeg mix.",
+  "dependencies": {
+    "@aws-sdk/client-polly": "3.1196.0",
+    "@aws-sdk/client-transcribe-streaming": "3.1196.0"
+  }
+}
