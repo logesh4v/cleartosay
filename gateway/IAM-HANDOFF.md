@@ -37,7 +37,7 @@ D6a (line 636).
 
 ### Step 2 - create gateway execution role
 ```
-aws iam create-role --role-name cts-gateway-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-gateway-trust.json
+aws iam create-role --role-name cts-gateway-role --assume-role-policy-document file://gateway/iam/cts-gateway-trust.json
 ```
 Check:
 ```
@@ -46,7 +46,7 @@ aws iam get-role --role-name cts-gateway-role --query Role.AssumeRolePolicyDocum
 
 ### Step 3 - attach gateway pre-deploy permissions
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-gateway-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-gateway-role --policy-name cts-gateway-invoke --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=gateway/iam/cts-gateway-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-gateway-role --policy-name cts-gateway-invoke --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 Check:
 ```
@@ -55,7 +55,7 @@ aws iam get-role-policy --role-name cts-gateway-role --policy-name cts-gateway-i
 
 ### Step 4 - create verify Lambda role
 ```
-aws iam create-role --role-name cts-verify-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-verify-lambda-trust.json
+aws iam create-role --role-name cts-verify-role --assume-role-policy-document file://gateway/iam/cts-verify-lambda-trust.json
 ```
 Check:
 ```
@@ -64,7 +64,7 @@ aws iam get-role --role-name cts-verify-role --query Role.Arn
 
 ### Step 5 - attach verify Lambda permissions
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-verify-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-verify-role --policy-name cts-verify-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=gateway/iam/cts-verify-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-verify-role --policy-name cts-verify-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 Check:
 ```
@@ -73,7 +73,7 @@ aws iam get-role-policy --role-name cts-verify-role --policy-name cts-verify-inl
 
 ### Step 6 - create publish Lambda role
 ```
-aws iam create-role --role-name cts-publish-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-publish-lambda-trust.json
+aws iam create-role --role-name cts-publish-role --assume-role-policy-document file://gateway/iam/cts-publish-lambda-trust.json
 ```
 Check:
 ```
@@ -82,7 +82,7 @@ aws iam get-role --role-name cts-publish-role --query Role.Arn
 
 ### Step 7 - attach publish Lambda permissions
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-publish-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-publish-role --policy-name cts-publish-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=gateway/iam/cts-publish-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-publish-role --policy-name cts-publish-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 Check:
 ```
@@ -91,7 +91,7 @@ aws iam get-role-policy --role-name cts-publish-role --policy-name cts-publish-i
 
 ### Step 8 - create receiver Lambda role
 ```
-aws iam create-role --role-name cts-receiver-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-receiver-lambda-trust.json
+aws iam create-role --role-name cts-receiver-role --assume-role-policy-document file://gateway/iam/cts-receiver-lambda-trust.json
 ```
 Check:
 ```
@@ -100,7 +100,7 @@ aws iam get-role --role-name cts-receiver-role --query Role.Arn
 
 ### Step 9 - attach receiver Lambda permissions
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-receiver-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-receiver-role --policy-name cts-receiver-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=gateway/iam/cts-receiver-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-receiver-role --policy-name cts-receiver-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 Check:
 ```
@@ -109,7 +109,7 @@ aws iam get-role-policy --role-name cts-receiver-role --policy-name cts-receiver
 
 ### Step 10 - create production cts-check role
 ```
-aws iam create-role --role-name cts-check-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-check-lambda-trust.json
+aws iam create-role --role-name cts-check-role --assume-role-policy-document file://gateway/iam/cts-check-lambda-trust.json
 ```
 Check:
 ```
@@ -118,7 +118,7 @@ aws iam get-role --role-name cts-check-role --query Role.Arn
 
 ### Step 11 - attach production cts-check permissions
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-check-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-check-role --policy-name cts-check-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=gateway/iam/cts-check-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-check-role --policy-name cts-check-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 Check:
 ```
@@ -127,7 +127,7 @@ aws iam get-role-policy --role-name cts-check-role --policy-name cts-check-inlin
 
 ### Step 12 - create disposable D5 receipt-writer role
 ```
-aws iam create-role --role-name cts-check-d5-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-check-d5-lambda-trust.json
+aws iam create-role --role-name cts-check-d5-role --assume-role-policy-document file://gateway/iam/cts-check-d5-lambda-trust.json
 ```
 Check:
 ```
@@ -136,7 +136,7 @@ aws iam get-role --role-name cts-check-d5-role --query Role.Arn
 
 ### Step 13 - attach D5 receipt-writer permissions
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-check-d5-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-check-d5-role --policy-name cts-check-d5-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=gateway/iam/cts-check-d5-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-check-d5-role --policy-name cts-check-d5-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 Check:
 ```
@@ -145,7 +145,7 @@ aws iam get-role-policy --role-name cts-check-d5-role --policy-name cts-check-d5
 
 ### Step 13a - create disposable D5 verify-copy role
 ```
-aws iam create-role --role-name cts-verify-d5-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-verify-d5-lambda-trust.json
+aws iam create-role --role-name cts-verify-d5-role --assume-role-policy-document file://gateway/iam/cts-verify-d5-lambda-trust.json
 ```
 Check:
 ```
@@ -154,7 +154,7 @@ aws iam get-role --role-name cts-verify-d5-role --query Role.Arn
 
 ### Step 13b - attach D5 verify-copy permissions
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-verify-d5-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-verify-d5-role --policy-name cts-verify-d5-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=gateway/iam/cts-verify-d5-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-verify-d5-role --policy-name cts-verify-d5-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 Check:
 ```
@@ -163,7 +163,7 @@ aws iam get-role-policy --role-name cts-verify-d5-role --policy-name cts-verify-
 
 ### Step 13c - create disposable D5 publish-copy role
 ```
-aws iam create-role --role-name cts-publish-d5-role --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-publish-d5-lambda-trust.json
+aws iam create-role --role-name cts-publish-d5-role --assume-role-policy-document file://gateway/iam/cts-publish-d5-lambda-trust.json
 ```
 Check:
 ```
@@ -172,7 +172,7 @@ aws iam get-role --role-name cts-publish-d5-role --query Role.Arn
 
 ### Step 13d - attach D5 publish-copy permissions
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-publish-d5-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-publish-d5-role --policy-name cts-publish-d5-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=gateway/iam/cts-publish-d5-lambda-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-publish-d5-role --policy-name cts-publish-d5-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 Check:
 ```
@@ -181,7 +181,7 @@ aws iam get-role-policy --role-name cts-publish-d5-role --policy-name cts-publis
 
 ### Step 13e - let the gateway role invoke the D5 tool copies
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-gateway-d5-invoke.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-gateway-role --policy-name cts-gateway-d5-invoke --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=gateway/iam/cts-gateway-d5-invoke.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-gateway-role --policy-name cts-gateway-d5-invoke --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 Check:
 ```
@@ -190,7 +190,7 @@ aws iam get-role-policy --role-name cts-gateway-role --policy-name cts-gateway-d
 
 ### Step 14 - create short-lived D5 tester role
 ```
-aws iam create-role --role-name cts-d5-tester --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-d5-tester-trust.json
+aws iam create-role --role-name cts-d5-tester --assume-role-policy-document file://gateway/iam/cts-d5-tester-trust.json
 ```
 Check:
 ```
@@ -199,7 +199,7 @@ aws iam get-role --role-name cts-d5-tester --query Role.AssumeRolePolicyDocument
 
 ### Step 15 - attach D5 tester permission
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-d5-tester-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-d5-tester --policy-name cts-d5-tester-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=gateway/iam/cts-d5-tester-perms.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-d5-tester --policy-name cts-d5-tester-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 Check:
 ```
@@ -208,7 +208,7 @@ aws iam get-role-policy --role-name cts-d5-tester --policy-name cts-d5-tester-in
 
 ### Step 16 - create agent invoker role (its one permission is attached in step 18)
 ```
-aws iam create-role --role-name cts-agent-invoker --assume-role-policy-document file:///Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-agent-invoker-trust.json
+aws iam create-role --role-name cts-agent-invoker --assume-role-policy-document file://gateway/iam/cts-agent-invoker-trust.json
 ```
 Check:
 ```
@@ -231,7 +231,7 @@ engine is created (D4.6); the engine must be deployed before step 19.
 
 ### Step 18 - after D4.4, before D4.6: fill + attach invoker policy and bootstrap gateway Policy
 ```
-D=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway; GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); rm -f "$D/iam/cts-gateway-policy.filled.json" "$D/iam/cts-agent-invoker-perms.filled.json" "$D/gateway/policy.filled.cedar" "$D/gateway/policy-single-use.filled.cedar"; if printf '%s' "$GW" | grep -Eq '^[0-9a-z-]+-[0-9a-z]{10}$'; then if perl -pe "s/GATEWAY_ARN/arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway\/$GW/g; s/GATEWAY_ID/$GW/g" "$D/iam/cts-gateway-policy-bootstrap.json" > "$D/iam/cts-gateway-policy.filled.json" && perl -pe "s/GATEWAY_ID/$GW/g" "$D/iam/cts-agent-invoker-perms.json" > "$D/iam/cts-agent-invoker-perms.filled.json" && perl -pe "s/GATEWAY_ARN/arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway\/$GW/g" "$D/gateway/policy.cedar" > "$D/gateway/policy.filled.cedar" && perl -pe "s/GATEWAY_ARN/arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway\/$GW/g" "$D/gateway/policy-single-use.cedar" > "$D/gateway/policy-single-use.filled.cedar" && node -e 'for (const f of process.argv.slice(1)) JSON.parse(require("fs").readFileSync(f,"utf8"))' "$D/iam/cts-gateway-policy.filled.json" "$D/iam/cts-agent-invoker-perms.filled.json" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$D/iam/cts-gateway-policy.filled.json" "$D/iam/cts-agent-invoker-perms.filled.json" "$D/gateway/policy.filled.cedar" "$D/gateway/policy-single-use.filled.cedar")" && grep -q "gateway/$GW" "$D/gateway/policy.filled.cedar"; then aws iam put-role-policy --role-name cts-agent-invoker --policy-name cts-agent-invoker-inline --policy-document "file://$D/iam/cts-agent-invoker-perms.filled.json" && aws iam put-role-policy --role-name cts-gateway-role --policy-name cts-gateway-policy --policy-document "file://$D/iam/cts-gateway-policy.filled.json" && echo "OK: gateway $GW filled and both policies attached"; else rm -f "$D/iam/cts-gateway-policy.filled.json" "$D/iam/cts-agent-invoker-perms.filled.json" "$D/gateway/policy.filled.cedar" "$D/gateway/policy-single-use.filled.cedar"; echo "STOP: fill or validation failed; filled files removed, nothing attached"; fi; else echo "STOP: expected exactly one gateway id, got [$GW]; filled files removed, nothing attached"; fi
+D=gateway; GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); rm -f "$D/iam/cts-gateway-policy.filled.json" "$D/iam/cts-agent-invoker-perms.filled.json" "$D/gateway/policy.filled.cedar" "$D/gateway/policy-single-use.filled.cedar"; if printf '%s' "$GW" | grep -Eq '^[0-9a-z-]+-[0-9a-z]{10}$'; then if perl -pe "s/GATEWAY_ARN/arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway\/$GW/g; s/GATEWAY_ID/$GW/g" "$D/iam/cts-gateway-policy-bootstrap.json" > "$D/iam/cts-gateway-policy.filled.json" && perl -pe "s/GATEWAY_ID/$GW/g" "$D/iam/cts-agent-invoker-perms.json" > "$D/iam/cts-agent-invoker-perms.filled.json" && perl -pe "s/GATEWAY_ARN/arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway\/$GW/g" "$D/gateway/policy.cedar" > "$D/gateway/policy.filled.cedar" && perl -pe "s/GATEWAY_ARN/arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway\/$GW/g" "$D/gateway/policy-single-use.cedar" > "$D/gateway/policy-single-use.filled.cedar" && node -e 'for (const f of process.argv.slice(1)) JSON.parse(require("fs").readFileSync(f,"utf8"))' "$D/iam/cts-gateway-policy.filled.json" "$D/iam/cts-agent-invoker-perms.filled.json" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$D/iam/cts-gateway-policy.filled.json" "$D/iam/cts-agent-invoker-perms.filled.json" "$D/gateway/policy.filled.cedar" "$D/gateway/policy-single-use.filled.cedar")" && grep -q "gateway/$GW" "$D/gateway/policy.filled.cedar"; then aws iam put-role-policy --role-name cts-agent-invoker --policy-name cts-agent-invoker-inline --policy-document "file://$D/iam/cts-agent-invoker-perms.filled.json" && aws iam put-role-policy --role-name cts-gateway-role --policy-name cts-gateway-policy --policy-document "file://$D/iam/cts-gateway-policy.filled.json" && echo "OK: gateway $GW filled and both policies attached"; else rm -f "$D/iam/cts-gateway-policy.filled.json" "$D/iam/cts-agent-invoker-perms.filled.json" "$D/gateway/policy.filled.cedar" "$D/gateway/policy-single-use.filled.cedar"; echo "STOP: fill or validation failed; filled files removed, nothing attached"; fi; else echo "STOP: expected exactly one gateway id, got [$GW]; filled files removed, nothing attached"; fi
 ```
 Check:
 ```
@@ -243,7 +243,7 @@ aws iam get-role-policy --role-name cts-agent-invoker --policy-name cts-agent-in
 
 ### Step 19 - after D4.6: fill + attach tightened gateway Policy (exact engine ARN)
 ```
-D=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway; GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); PE=$(aws bedrock-agentcore-control list-policy-engines --region ap-southeast-2 --query "policyEngines[?name=='ctsgateway_cts_policy_engine' || name=='ctsgateway_default_cts_policy_engine'].policyEngineId" --output text); rm -f "$D/iam/cts-gateway-policy.filled.json"; if printf '%s' "$GW" | grep -Eq '^[0-9a-z-]+-[0-9a-z]{10}$' && printf '%s' "$PE" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*-[0-9a-z]{10}$'; then AT=$(aws bedrock-agentcore-control get-gateway --gateway-identifier "$GW" --region ap-southeast-2 --query policyEngineConfiguration.arn --output text); if [ "$AT" = "arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:policy-engine/$PE" ] && perl -pe "s/POLICY_ENGINE_ID/$PE/g; s/GATEWAY_ID/$GW/g" "$D/iam/cts-gateway-policy-perms.json" > "$D/iam/cts-gateway-policy.filled.json" && node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$D/iam/cts-gateway-policy.filled.json" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID|policy-engine/\*' "$D/iam/cts-gateway-policy.filled.json")"; then aws iam put-role-policy --role-name cts-gateway-role --policy-name cts-gateway-policy --policy-document "file://$D/iam/cts-gateway-policy.filled.json" && echo "OK: gateway $GW, engine $PE, tightened policy attached"; else rm -f "$D/iam/cts-gateway-policy.filled.json"; echo "STOP: the gateway is not attached to engine [$PE] (it reports [$AT]) or the fill failed; filled file removed, nothing attached"; fi; else echo "STOP: expected exactly one gateway id and one engine id, got [$GW] and [$PE]; nothing attached"; fi
+D=gateway; GW=$(aws bedrock-agentcore-control list-gateways --region ap-southeast-2 --query "items[?name=='ctsgateway-cts-gateway' || name=='ctsgateway-default-cts-gateway'].gatewayId" --output text); PE=$(aws bedrock-agentcore-control list-policy-engines --region ap-southeast-2 --query "policyEngines[?name=='ctsgateway_cts_policy_engine' || name=='ctsgateway_default_cts_policy_engine'].policyEngineId" --output text); rm -f "$D/iam/cts-gateway-policy.filled.json"; if printf '%s' "$GW" | grep -Eq '^[0-9a-z-]+-[0-9a-z]{10}$' && printf '%s' "$PE" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*-[0-9a-z]{10}$'; then AT=$(aws bedrock-agentcore-control get-gateway --gateway-identifier "$GW" --region ap-southeast-2 --query policyEngineConfiguration.arn --output text); if [ "$AT" = "arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:policy-engine/$PE" ] && perl -pe "s/POLICY_ENGINE_ID/$PE/g; s/GATEWAY_ID/$GW/g" "$D/iam/cts-gateway-policy-perms.json" > "$D/iam/cts-gateway-policy.filled.json" && node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$D/iam/cts-gateway-policy.filled.json" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID|policy-engine/\*' "$D/iam/cts-gateway-policy.filled.json")"; then aws iam put-role-policy --role-name cts-gateway-role --policy-name cts-gateway-policy --policy-document "file://$D/iam/cts-gateway-policy.filled.json" && echo "OK: gateway $GW, engine $PE, tightened policy attached"; else rm -f "$D/iam/cts-gateway-policy.filled.json"; echo "STOP: the gateway is not attached to engine [$PE] (it reports [$AT]) or the fill failed; filled file removed, nothing attached"; fi; else echo "STOP: expected exactly one gateway id and one engine id, got [$GW] and [$PE]; nothing attached"; fi
 ```
 Check:
 ```
@@ -260,7 +260,7 @@ gate; the policy engine still governs the tool actions. The replacement policy
 is the filled `iam/cts-agent-invoker-perms-v2.json` (both actions, one ARN).
 
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-agent-invoker-perms-v2.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-agent-invoker --policy-name cts-agent-invoker-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
+F=gateway/iam/cts-agent-invoker-perms-v2.json; if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$F" && test -z "$(grep -lE 'GATEWAY_ID|GATEWAY_ARN|POLICY_ENGINE_ID' "$F")"; then aws iam put-role-policy --role-name cts-agent-invoker --policy-name cts-agent-invoker-inline --policy-document "file://$F" && echo "OK: attached $F"; else echo "STOP: $F is not valid JSON or still has a placeholder; nothing attached"; fi
 ```
 
 Check (prints OK when GetGateway is present):
@@ -301,12 +301,12 @@ minute, then step 23. The agent then switches the environment to this role
 
 Run each step as one line (change 22 to 23 for the next step):
 
-    awk '/^### Step 22 /{f=1;next} f&&/^```/{if(c++)exit;next} f&&c' /Users/logesh/.kiro/crew/workspace/cleartosay/gateway/IAM-HANDOFF.md | zsh
+    awk '/^### Step 22 /{f=1;next} f&&/^```/{if(c++)exit;next} f&&c' gateway/IAM-HANDOFF.md | zsh
 
 ### Step 22 - create the Amplify preview environment role (app server only)
 
 ```
-D=/Users/logesh/.kiro/crew/workspace/cleartosay/app-gen3/iam; aws iam create-role --role-name cts-amplify-preview --assume-role-policy-document "file://$D/cts-amplify-preview-trust.json" --query Role.Arn --output text && aws iam put-role-policy --role-name cts-amplify-preview --policy-name cts-amplify-preview-inline --policy-document "file://$D/cts-amplify-preview-perms.json" && echo "OK: Step 22 role cts-amplify-preview created with its one inline policy"
+D=app-gen3/iam; aws iam create-role --role-name cts-amplify-preview --assume-role-policy-document "file://$D/cts-amplify-preview-trust.json" --query Role.Arn --output text && aws iam put-role-policy --role-name cts-amplify-preview --policy-name cts-amplify-preview-inline --policy-document "file://$D/cts-amplify-preview-perms.json" && echo "OK: Step 22 role cts-amplify-preview created with its one inline policy"
 ```
 
 ### Step 23 - let only that role assume cts-agent-invoker (replaces the dangling D5 tester trust)
@@ -318,7 +318,7 @@ the one trusted caller. If it fails once with `MalformedPolicyDocument`
 run step 23 again.
 
 ```
-F=/Users/logesh/.kiro/crew/workspace/cleartosay/gateway/iam/cts-agent-invoker-trust-amplify.json; aws iam update-assume-role-policy --role-name cts-agent-invoker --policy-document "file://$F" && aws iam get-role --role-name cts-agent-invoker --query "Role.AssumeRolePolicyDocument.Statement[0].Principal.AWS" --output text | grep -qx "arn:aws:iam::633898796092:role/cts-amplify-preview" && echo "OK: Step 23 cts-agent-invoker trusts only cts-amplify-preview" || echo "STOP: Step 23 trust not as expected"
+F=gateway/iam/cts-agent-invoker-trust-amplify.json; aws iam update-assume-role-policy --role-name cts-agent-invoker --policy-document "file://$F" && aws iam get-role --role-name cts-agent-invoker --query "Role.AssumeRolePolicyDocument.Statement[0].Principal.AWS" --output text | grep -qx "arn:aws:iam::633898796092:role/cts-amplify-preview" && echo "OK: Step 23 cts-agent-invoker trusts only cts-amplify-preview" || echo "STOP: Step 23 trust not as expected"
 ```
 
 ---

@@ -87,7 +87,7 @@ backend was never deployed (see `DEPLOY-HANDOFF.md`).
 # Deploy steps on Amplify Gen 3 (2026-12-14)
 
 - **Skill:** the AWS Agent Toolkit `aws-amplify` skill, now **installed** at
-  `/Users/logesh/.kiro/skills/aws-amplify/` with all of its references, and
+  `~/.kiro/skills/aws-amplify/` with all of its references, and
   loaded through `load_resource`. Its Gen 3 path (`aws amplifygen3`,
   `amplify.jsonc`) was followed. Research and citations: `GEN3-NOTES.md`.
 - **App folder:** `../app-gen3/` (new). `app/` keeps the shared app logic
@@ -133,7 +133,7 @@ out.
 7. **Bedrock integration pinned to one model** (`integration-aws.md` "Amazon
    Bedrock", prefer `--arn`; owner rule: Nova only): `aws amplifygen3
    integration connect bedrock --name cts_nova --arn
-   arn:aws:bedrock:ap-southeast-2:633898796092:inference-profile/global.amazon.nova-2-lite-v1:0
+   arn:aws:bedrock:ap-southeast-2:<account>:inference-profile/global.amazon.nova-2-lite-v1:0
    --app cleartosay --env preview`. The output was `Model:
    global.amazon.nova-2-lite-v1:0`, with `BEDROCK_REGION=ap-southeast-2` and
    `BEDROCK_MODEL_ID=global.amazon.nova-2-lite-v1:0`. The app's scoped session

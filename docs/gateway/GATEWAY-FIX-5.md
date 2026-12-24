@@ -1,0 +1,32 @@
+# GATEWAY-FIX-5.md - fix round 5 (closes GATEWAY-REVIEW-5)
+
+Branch `feat/publish-gateway`, started from `c863d47`. Work only in `gateway/`;
+`verifier/` untouched. No push, no AWS call, no AWS resource created or changed.
+
+## Findings
+
+| Finding | Fix | File:line | Test |
+|---|---|---|---|
+| **R5-M1 (major)** evidence retained a full copy of `~/.aws/config` | The D5 CLI config is now GENERATED, never copied. `d5.mjs awsconfig` writes only `[profile cts-d5-tester]` and `[profile cts-agent-invoker]` (each `role_arn`, `source_profile`, `region`) to `~/.cts-d5-tmp/aws-config`, file mode 0600 in a 0700 folder, and refuses a path inside `d5-evidence/` or an existing file. A whitelist validator rejects credential keys, `credential_process`, `credential_source`, `sso_*`, `[sso-session]`, `[services]`, `[default]` or any other profile, `endpoint_url`, wrong role ARNs or source profiles. D5.3 runs `checkconfig` (content + mode) before using it. D5.15 (always run, also after any STOP) deletes the file and folder, records `home-config-after.sha256`, and `d5.mjs cleanup` prints STOP if the file still exists or any evidence file is named or contains an AWS config. Evidence keeps only `home-config.sha256` / `home-config-after.sha256`, `d5-profiles.txt` (two names + role ARNs) and `identities.txt` (two `get-caller-identity` ARNs). The chain's source is the profile name `default`, whose keys come from the unredirected `~/.aws/credentials`; if the owner's default lives in `~/.aws/config` (SSO / `credential_process`), D5.3 prints STOP with that instruction rather than copying the config. Every D5 block uses `AWS_CONFIG_FILE="$C"` with `C=~/.cts-d5-tmp/aws-config;` defined on the same line. | `gateway/scripts/d5.mjs:337-448` (`d5ConfigText` 348, `FORBIDDEN_KEY` 352, `validateD5Config` 358, `checkD5ConfigFile` 405, `writeD5Config` 413-427, outside-evidence refusal 415, `evidenceConfigLeaks` 430, `cleanupCheck` 441); `gateway/DEPLOY-PLAN.md:322-344` (design), `:398-401` (D5.2), `:407` (D5.3), `:614-617` (D5.15) | `gateway/test/d5_script.test.ts:324` (generated config has no forbidden key; each forbidden key/section rejected), `:345` (0600 file, 0700 folder, outside evidence, evidence = only `d5-profiles.txt`, refuses in-evidence path / existing / 0644 / edited file), `:377` (cleanup STOP while the file exists or evidence holds `aws-config` or config content in a subfolder); `gateway/test/runbook.test.ts:103` (no `aws configure set`, no copy of `~/.aws/config`, no `$E/aws-config`, every `AWS_CONFIG_FILE` is `"$C"` with the fixed path, D5.2/D5.3/D5.15 shapes) |
+| **R5-m1 (minor)** D5.0 made the D5 copies live without reading their environments | `readback <dir> d5` now also requires `verify-d5-env.json` and `publish-d5-env.json` to be exactly `CTS_RECEIPTS_TABLE=cts-receipts-d5`, `CTS_REGION=ap-southeast-2`, `CTS_TEAM=team-a`, plus `CTS_WEBHOOK_ALLOWLIST=<receiver host>` on publish; D5.0 reads both copies. D5.14 (always run) now also restores both copies to team-a with the allow-list (`;`-chained so a failure still reaches the read-back) and ends in the new `d5.mjs restored`, one PASS/STOP over production envs, targets on production and both D5-copy envs. Runbook states the two ways on after any STOP (D5.14 + D5.15 both PASS before re-running D5.0, or straight to D6a) and enforces it: D5.0 STOPs while the stopped run's generated config exists (only D5.15 removes it), and its read-back STOPs on a copy left on team-b. | `gateway/scripts/d5.mjs:308-335` (d5 branch 310, `d5CopyEnvs` 319, `restored` 327); `gateway/DEPLOY-PLAN.md:352-359` (rule), `:369-383` (D5.0), `:608-611` (D5.14) | `gateway/test/d5_script.test.ts:269` (readback d5 PASS only when both copies exact; STOP for not read, team-b, missing/wrong allow-list, production table, wrong region, unreadable), `:288` (`restored` same cases plus a target left on a D5 copy); `gateway/test/runbook.test.ts:150` (D5.14 restores and reads back both copies after the deploy and ends in `restored "$R"`; D5.0 reads both copies, starts with the leftover-config STOP, two ways on stated) |
+
+Also checked by hand (not a committed test): D5.2 and D5.15 run under zsh with a fake `aws` and a scratch HOME whose `~/.aws/config` held `credential_process`. D5.2 printed PASS, wrote a 0600 file without `credential_process`, evidence held only `d5-profiles.txt` and `home-config.sha256`; a second D5.2 printed STOP; D5.15 removed the file and only the D5 cache file, then printed OK; with a copied config planted in evidence, D5.15 printed STOP. A small change came out of that run: D5.2 now takes the home hash only after the config is generated, so a refused re-run cannot overwrite the "before" hash.
+
+## Checks
+
+- `cd gateway && npm test`: before **103 tests, 103 pass**; after **108 tests, 108 pass, 0 fail** (Node v22.23.2, serial `--test-concurrency=1`). New tests: 5 in `d5_script.test.ts`; 2 runbook tests were extended in place.
+- `cd gateway && npm run build`: success (`dist/handlers.mjs`, `receiver.mjs`, `checkd5.mjs`, `toolsd5.mjs`). The Lambda sources did not change.
+- `zsh -n` over every code block of OWNER-IAM.md, DEPLOY-PLAN.md and AMPLIFY-WIRING-TODO.md: **135 blocks, 0 errors**. Every owner command is still one line, with no comment line and no placeholder (the runbook lint test enforces this).
+
+## Remaining [UNVERIFIED]
+
+- That the AWS CLI resolves `source_profile = default` from `~/.aws/credentials` when the generated config has no `[default]` section. botocore merges the credentials file's profiles into the profile map, but this has not been run live; D5.3 STOPs with instructions if it fails.
+- That an owner whose `default` profile is SSO or `credential_process` in `~/.aws/config` can run D5 only after putting keys for `default` in `~/.aws/credentials`; this is by design, since copying the config is what R5-M1 forbids.
+- Carried from REVIEW-5: the live AgentCore deploy of a target ARN change (D5.0/D5.14), the CLI cache JSON naming `assumed-role/cts-(d5-tester|agent-invoker)/`, `AWS_CONFIG_FILE` use by AgentCore CLI in the role chain, live Cedar denials and temporal sessions, `list-policies` / `TemporalLatency` fields, first Lambda init, DynamoDB conditional race, SigV4 receiver delivery, D6 AgentCore teardown.
+
+## Commits
+
+- `0660ff0` fix(gateway): close GATEWAY-REVIEW-5 1M/1m (R5-M1, R5-m1)
+- the commit adding this report (see `git log -1 -- GATEWAY-FIX-5.md`)
+
+Not done: no push, no AWS call, no independent re-review (next step: review 6).

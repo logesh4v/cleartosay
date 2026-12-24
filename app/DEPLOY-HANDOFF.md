@@ -32,10 +32,10 @@ built in a separate folder so nothing collides.
 
 ## Live facts confirmed before the pivot (still valid for Gen 3)
 
-- AWS default setup works: account `633898796092`, user `logesh-admin`.
+- AWS default setup works: account `<account>`, user `logesh-admin`.
 - Live Nova works in Sydney: `global.amazon.nova-2-lite-v1:0` via Bedrock
   Converse returned in ~485 ms (one test call, 56 tokens).
 - Nova 2 Lite inference-profile ARN (Sydney):
-  `arn:aws:bedrock:ap-southeast-2:633898796092:inference-profile/global.amazon.nova-2-lite-v1:0`.
+  `arn:aws:bedrock:ap-southeast-2:<account>:inference-profile/global.amazon.nova-2-lite-v1:0`.
 
 See `GEN3-NOTES.md` for the Gen 3 research and the go decision.

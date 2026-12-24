@@ -2,11 +2,11 @@
 
 Date 2026-12-14. For the Gen 2 → Gen 3 pivot (steering `steer-bd4f4be9`).
 Sources: the installed `aws-amplify` Agent Toolkit skill
-(`/Users/logesh/.kiro/skills/aws-amplify/`, which is the AWS Agent Toolkit
+(`~/.kiro/skills/aws-amplify/`, which is the AWS Agent Toolkit
 Amplify skill, id `aws/agent-toolkit-for-aws/aws-amplify`); the AWS Amplify
 pricing page <https://aws.amazon.com/amplify/pricing/>; the Amplify docs
 <https://docs.amplify.aws/>. CLI facts were read live from
-`aws amplifygen3 ...` against account 633898796092.
+`aws amplifygen3 ...` against account <account>.
 
 ## What Amplify Gen 3 is
 
@@ -61,7 +61,7 @@ for every new web app (<https://docs.amplify.aws/>, and skill
   the app's IAM to exactly that model/profile (Nova only). Server code calls it
   with `BEDROCK_REGION`/`BEDROCK_MODEL_ID` (skill `integration-aws.md`).
 - Sydney Nova 2 Lite inference-profile ARN (live-read):
-  `arn:aws:bedrock:ap-southeast-2:633898796092:inference-profile/global.amazon.nova-2-lite-v1:0`.
+  `arn:aws:bedrock:ap-southeast-2:<account>:inference-profile/global.amazon.nova-2-lite-v1:0`.
   ClearToSay's existing `gateway/src/novaExtractor.ts` already calls this exact
   model through Bedrock Converse; the Gen 3 server route reuses it unchanged, so
   the app calls **no model other than Nova**.

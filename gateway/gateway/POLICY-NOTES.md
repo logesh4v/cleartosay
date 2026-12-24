@@ -35,7 +35,7 @@ a `formerly within <window> <Action>::response{ eventResource: resource,
 input.<field>: context.input.<field>, output.<field>: <literal> }` predicate.
 
 Fill in before create policy (both from `agentcore status --json` after D4):
-  GATEWAY_ARN  arn:aws:bedrock-agentcore:ap-southeast-2:633898796092:gateway/<gateway-id>
+  GATEWAY_ARN  arn:aws:bedrock-agentcore:ap-southeast-2:<account>:gateway/<gateway-id>
 
 Target names drive the action prefix (<targetName>___<toolName>): the verify
 Lambda is target "ctsVerify" (tool get_verification), the publish Lambda is

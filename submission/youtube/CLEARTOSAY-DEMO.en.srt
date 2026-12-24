@@ -1,0 +1,311 @@
+1
+00:00:00,701 --> 00:00:02,171
+It's Friday night,
+
+2
+00:00:02,171 --> 00:00:03,821
+and Meena is about to post
+
+3
+00:00:03,821 --> 00:00:06,261
+to 4,000 club members.
+
+4
+00:00:06,341 --> 00:00:07,461
+The poster says
+
+5
+00:00:07,461 --> 00:00:10,351
+Hall B has 120 seats.
+
+6
+00:00:10,401 --> 00:00:13,236
+The venue's email says 80.
+
+7
+00:00:13,286 --> 00:00:14,356
+Post that,
+
+8
+00:00:14,356 --> 00:00:15,846
+and 40 people turn up
+
+9
+00:00:15,846 --> 00:00:17,646
+with nowhere to sit.
+
+10
+00:00:18,652 --> 00:00:20,452
+This is ClearToSay,
+
+11
+00:00:20,452 --> 00:00:23,052
+built for the AWS Amplify
+
+12
+00:00:23,052 --> 00:00:25,172
+Your Ideas Competition.
+
+13
+00:00:25,359 --> 00:00:26,999
+It checks every fact
+
+14
+00:00:26,999 --> 00:00:28,039
+against the sources
+
+15
+00:00:28,039 --> 00:00:29,489
+your team approved,
+
+16
+00:00:29,489 --> 00:00:31,484
+and gives one answer:
+
+17
+00:00:31,484 --> 00:00:32,724
+clear to say,
+
+18
+00:00:32,724 --> 00:00:35,184
+or hold, and why.
+
+19
+00:00:35,761 --> 00:00:37,281
+Here's the live app,
+
+20
+00:00:37,281 --> 00:00:39,578
+signed in to a made-up demo team.
+
+21
+00:00:39,628 --> 00:00:42,258
+The team approved five sources.
+
+22
+00:00:42,258 --> 00:00:45,428
+One says Hall B has 80 seats.
+
+23
+00:00:46,024 --> 00:00:47,724
+Meena pastes her post
+
+24
+00:00:47,724 --> 00:00:49,367
+and presses Check.
+
+25
+00:00:49,417 --> 00:00:51,297
+A couple of seconds later,
+
+26
+00:00:51,297 --> 00:00:52,537
+it's a hold.
+
+27
+00:00:52,587 --> 00:00:54,187
+The date matches.
+
+28
+00:00:54,187 --> 00:00:55,907
+The seat count doesn't,
+
+29
+00:00:55,907 --> 00:00:58,267
+and it shows exactly where.
+
+30
+00:00:59,215 --> 00:01:00,495
+She fixes the number
+
+31
+00:01:00,495 --> 00:01:02,135
+and checks again.
+
+32
+00:01:06,314 --> 00:01:07,674
+Now it's clear,
+
+33
+00:01:07,674 --> 00:01:08,834
+with a source line
+
+34
+00:01:08,834 --> 00:01:10,517
+behind every fact.
+
+35
+00:01:10,567 --> 00:01:12,087
+Only a clear post
+
+36
+00:01:12,087 --> 00:01:13,647
+can be published.
+
+37
+00:01:14,030 --> 00:01:16,940
+The server re-checks the exact text
+
+38
+00:01:16,940 --> 00:01:19,705
+and mints a single-use receipt.
+
+39
+00:01:19,755 --> 00:01:23,315
+Then Amazon Bedrock AgentCore Gateway
+
+40
+00:01:23,315 --> 00:01:24,465
+checks that receipt
+
+41
+00:01:24,465 --> 00:01:26,235
+under a Cedar policy,
+
+42
+00:01:26,235 --> 00:01:29,075
+and the post goes out once.
+
+43
+00:01:29,901 --> 00:01:31,226
+Publish again,
+
+44
+00:01:31,226 --> 00:01:32,836
+and it's refused.
+
+45
+00:01:36,374 --> 00:01:38,214
+Change 80 to 800
+
+46
+00:01:38,214 --> 00:01:39,494
+after the check,
+
+47
+00:01:39,494 --> 00:01:41,309
+and it's refused again.
+
+48
+00:01:41,309 --> 00:01:42,949
+The text no longer
+
+49
+00:01:42,949 --> 00:01:44,789
+matches its receipt.
+
+50
+00:01:45,645 --> 00:01:47,256
+Here's the key idea.
+
+51
+00:01:47,306 --> 00:01:48,906
+Amazon Nova marks
+
+52
+00:01:48,906 --> 00:01:50,666
+each part of the post:
+
+53
+00:01:50,666 --> 00:01:52,411
+who, what,
+
+54
+00:01:52,411 --> 00:01:54,640
+how many, which date.
+
+55
+00:01:54,690 --> 00:01:56,970
+Then plain code makes the call,
+
+56
+00:01:56,970 --> 00:01:58,648
+slot by slot.
+
+57
+00:01:58,698 --> 00:02:00,378
+A wrong guess from the model
+
+58
+00:02:00,378 --> 00:02:01,818
+causes a hold,
+
+59
+00:02:01,818 --> 00:02:03,938
+never a false clear.
+
+60
+00:02:04,509 --> 00:02:06,509
+On 64 tricky drafts
+
+61
+00:02:06,509 --> 00:02:09,189
+that double or drop one word,
+
+62
+00:02:09,189 --> 00:02:10,669
+Nova alone called
+
+63
+00:02:10,669 --> 00:02:12,423
+60 of them clear.
+
+64
+00:02:12,473 --> 00:02:15,100
+With the code check: zero.
+
+65
+00:02:15,150 --> 00:02:16,475
+The trade-off:
+
+66
+00:02:16,475 --> 00:02:19,515
+it held 17 of 48 correct posts
+
+67
+00:02:19,515 --> 00:02:21,155
+for a second look.
+
+68
+00:02:21,767 --> 00:02:25,847
+It runs on AWS Amplify Gen 3,
+
+69
+00:02:25,847 --> 00:02:27,061
+in Sydney.
+
+70
+00:02:27,111 --> 00:02:28,461
+The database itself
+
+71
+00:02:28,461 --> 00:02:29,551
+keeps each team
+
+72
+00:02:29,551 --> 00:02:31,354
+to its own sources.
+
+73
+00:02:31,404 --> 00:02:32,844
+And each check costs
+
+74
+00:02:32,844 --> 00:02:34,804
+a fraction of a cent.
+
+75
+00:02:35,591 --> 00:02:37,176
+ClearToSay.
+
+76
+00:02:37,176 --> 00:02:38,126
+Clear to say,
+
+77
+00:02:38,126 --> 00:02:40,471
+or hold, and why.
+
+78
+00:02:40,521 --> 00:02:42,801
+Try it at the link below.
