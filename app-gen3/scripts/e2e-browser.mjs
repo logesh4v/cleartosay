@@ -62,6 +62,16 @@ check("landing shows the hero result card and 7 recorded examples", (await page.
 await page.click('#demo .tab[data-ex="4"]');
 check("example tab switches the result (unknown word highlights SageMaker)", /SageMaker/.test(await text(page, "#demo-out mark")) && /HOLD/.test(await text(page, "#demo-out .verdict")));
 await shot(page, "landing");
+// 1b. Try it now, signed out: two live public checks (POST /api/try)
+await page.fill("#try-draft", "Hall B has 120 seats.");
+await page.click("#try-check");
+await page.waitForSelector("#try-out .verdict", { timeout: 30000 });
+check("try it now, signed out: a typed wrong number is HOLD with 120 and 80 marked", /HOLD/.test(await text(page, "#try-out .verdict")) && (await page.locator("#try-out mark").count()) >= 2, await text(page, "#try-out .verdict-text"));
+await page.click('#try-box [data-try="Hall B has 80 seats."]');
+await page.click("#try-check");
+await page.waitForFunction(() => /CLEAR/.test(document.querySelector("#try-out .verdict")?.textContent ?? ""), null, { timeout: 30000 }).catch(() => {});
+check("try it now, signed out: the Correct fact example is CLEAR with its source line", /CLEAR/.test(await text(page, "#try-out .verdict")) && /Hall B has 80 seats/.test(await text(page, "#try-out .facts")));
+await shot(page, "try-it-now");
 
 // 2. Wrong password
 await page.click("header [data-signin]");

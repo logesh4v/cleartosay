@@ -73,6 +73,14 @@
 
       /* recorded examples */
       .demo { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+      #try-box .demo-main { display: flex; flex-direction: column; gap: 12px; }
+      #try-box label.f { margin: 0; }
+      #try-box textarea { width: 100%; font: inherit; font-size: 17px; min-height: 92px; }
+      .try-ex { margin: 0; }
+      .try-ex .tab { font-size: 13px; padding: 6px 11px; }
+      .try-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+      .try-row .fine { margin: 0; }
+      @media (max-width: 720px) { .try-kbd { display: none; } }
       .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); }
       .panel h3 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
       .pill { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #edf1ec; color: var(--muted); }
@@ -269,7 +277,7 @@
             <span>Clear<span class="to">To</span>Say</span>
           </a>
           <nav class="nav" aria-label="Sections">
-            <a href="#how">How it works</a><a href="#results">Real results</a><a href="#gate">Publish gate</a><a href="#tested">Tests</a><a href="#limits">Limits</a>
+            <a href="#try">Try it</a><a href="#how">How it works</a><a href="#results">Real results</a><a href="#gate">Publish gate</a><a href="#tested">Tests</a><a href="#limits">Limits</a>
           </nav>
           <span class="spacer"></span>
           <button class="btn primary sm" type="button" data-signin>Sign in</button>
@@ -284,10 +292,10 @@
               <h1>Every fact in your post, checked against your team's approved sources.</h1>
               <p class="lead">ClearToSay answers <b>CLEAR</b> with the source line behind each fact, or <b>HOLD</b> with the exact part that does not match. Only a CLEAR post can be published, once, with the exact text that was checked.</p>
               <div class="cta">
-                <button class="btn primary" type="button" data-signin>Sign in to try it live</button>
-                <a class="btn on-dark" href="#results">See recorded results</a>
+                <a class="btn primary" href="#try">Try it now, no sign-in</a>
+                <button class="btn on-dark" type="button" data-signin>Sign in</button>
               </div>
-              <p class="fine">Invite-only. Judges: use the login from the submission form.</p>
+              <p class="fine">Anyone can run a real check below. Signing in adds your own team, sources and the publish step. Invite-only; judges, use the login from the submission form.</p>
               <noscript><p class="fine">Signing in needs JavaScript. The recorded results below work without it.</p></noscript>
             </div>
             <div class="hero-card" aria-label="A recorded result from this app">
@@ -296,7 +304,15 @@
           </div>
         </section>
 
-        <section class="block" id="how">
+        <section class="block" id="try">
+          <div class="wrap">
+            <h2>Try it now, no sign-in</h2>
+            <p class="sub-lead">Write a short announcement for the demo team's meetup, or tap an example. This is a live check: Amazon Nova 2 Lite marks the parts of your draft, then the verifier compares every fact with the five approved sources. Each visitor gets 20 checks a day. Publishing needs sign-in.</p>
+            <!--TRY-->
+          </div>
+        </section>
+
+        <section class="block alt" id="how">
           <div class="wrap">
             <h2>How a draft gets to CLEAR</h2>
             <p class="sub-lead">The model reads, the code decides. A fact is CLEAR only when every part of it matches an approved source, and anything the checker cannot match is HOLD with the reason named.</p>
@@ -309,15 +325,15 @@
           </div>
         </section>
 
-        <section class="block alt" id="results">
+        <section class="block" id="results">
           <div class="wrap">
             <h2>Real results from this app</h2>
-            <p class="sub-lead">Seven drafts checked against one synthetic team's five approved sources. Pick a draft to see what ClearToSay answered. Sign in to check your own.</p>
+            <p class="sub-lead">Seven drafts checked against the same five approved sources and saved, so this section works without JavaScript or a backend. Pick a draft to see what ClearToSay answered, or type your own under <a href="#try">Try it now</a>.</p>
             <!--EXAMPLES-->
           </div>
         </section>
 
-        <section class="block" id="gate">
+        <section class="block alt" id="gate">
           <div class="wrap">
             <h2>What the publish gate refuses</h2>
             <p class="sub-lead">Each refusal names the layer that made it. These were recorded through this public URL on 16 Dec 2026, and the Cedar denial in the live gateway test on 14 Dec 2026. After you publish in the app, you can run the first two refusals yourself.</p>
@@ -338,7 +354,7 @@
           </div>
         </section>
 
-        <section class="block alt" id="tested">
+        <section class="block" id="tested">
           <div class="wrap">
             <h2>How it was tested</h2>
             <p class="sub-lead">Every number here comes from a recorded run in the code repository, including the ones that cost the checker.</p>
@@ -353,7 +369,7 @@
           </div>
         </section>
 
-        <section class="block" id="limits">
+        <section class="block alt" id="limits">
           <div class="wrap">
             <h2>Honest limits</h2>
             <ul class="limits">

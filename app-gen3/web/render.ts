@@ -307,6 +307,28 @@ export function renderExamples(data: ExampleData, selected = 0): string {
   </div>`;
 }
 
+// The public "Try it now" box (POST /api/try): the same five sources and names
+// as the recorded results, a draft box, the example drafts as one-tap fills.
+export function renderTryBox(data: ExampleData): string {
+  const chips = data.examples.map((ex) => `<button type="button" class="tab" data-try="${esc(ex.draft)}"><span class="dot ${ex.screen.verdict === "CLEAR" ? "c" : "h"}" aria-hidden="true"></span><span class="tab-l">${esc(ex.label)}</span></button>`).join("");
+  return `<div class="demo" id="try-box">
+    <aside class="panel demo-src">
+      <h3>Approved sources <span class="pill">${data.sources.length}</span></h3>
+      <ul class="srclist">${data.sources.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>
+      <h3 class="mt">Declared names</h3>
+      <div class="names">${data.names.map((n) => `<span class="name">${esc(n)}</span>`).join("")}</div>
+      <p class="fine">Team &ldquo;${esc(data.team)}&rdquo;, a made-up college cloud club meetup (synthetic data).</p>
+    </aside>
+    <div class="demo-main">
+      <label class="f" for="try-draft">Your draft <span class="fine">(short factual sentences, up to 400 characters)</span></label>
+      <textarea id="try-draft" maxlength="400" rows="3" spellcheck="false">Hall B has 120 seats.</textarea>
+      <div class="tabs try-ex" aria-label="Fill in an example draft">${chips}</div>
+      <div class="try-row"><button type="button" class="btn primary" id="try-check">Check draft</button><span class="fine" id="try-count"></span><span class="fine try-kbd">Ctrl or Cmd + Enter</span></div>
+      <div id="try-out" aria-live="polite"><p class="fine">Press Check draft. Amazon Nova 2 Lite marks the parts of your draft live, then the verifier compares every fact with the five sources. About two seconds.</p></div>
+      <noscript><p class="fine">The live check needs JavaScript. The recorded results further down work without it.</p></noscript>
+    </div>
+  </div>`;
+}
 // The hero card: one recorded result, without the long footers.
 export function renderHero(data: ExampleData, label: string): string {
   const i = Math.max(0, data.examples.findIndex((e) => e.label === label));

@@ -14,10 +14,10 @@ mkdirSync("stage/public", { recursive: true });
 writeFileSync("stage/package.json", JSON.stringify({ name: "cleartosay-gen3-stage", private: true, type: "module" }) + "\n");
 
 const ssr = await build({ entryPoints: ["web/ssr.ts"], bundle: true, platform: "node", format: "esm", target: "node22", write: false, logLevel: "warning" });
-const { hero, examples } = await import(`data:text/javascript;base64,${Buffer.from(ssr.outputFiles[0].text).toString("base64")}`);
+const { hero, examples, tryBox } = await import(`data:text/javascript;base64,${Buffer.from(ssr.outputFiles[0].text).toString("base64")}`);
 const page = readFileSync("web/index.html", "utf8");
-if (!page.includes("<!--HERO-->") || !page.includes("<!--EXAMPLES-->")) throw new Error("index.html is missing a pre-render marker");
-writeFileSync("stage/public/index.html", page.replace("<!--HERO-->", hero).replace("<!--EXAMPLES-->", examples));
+if (!page.includes("<!--HERO-->") || !page.includes("<!--EXAMPLES-->") || !page.includes("<!--TRY-->")) throw new Error("index.html is missing a pre-render marker");
+writeFileSync("stage/public/index.html", page.replace("<!--HERO-->", hero).replace("<!--EXAMPLES-->", examples).replace("<!--TRY-->", tryBox));
 
 await build({
   entryPoints: ["web/main.ts"],

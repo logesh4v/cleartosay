@@ -10,6 +10,7 @@
     "node": ">=22.12"
   },
   "scripts": {
+    "test": "node --test --test-concurrency=1 'test/*.test.ts'",
     "bundle": "node bundle.mjs",
     "package": "node bundle.mjs && adapter-nodejs build stage --entrypoint dist/server.mjs --route /api --static-dir public --no-trace"
   },

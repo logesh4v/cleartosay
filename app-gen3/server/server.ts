@@ -5,6 +5,8 @@
 //   GET  /api/config   backend URL + publishable key for the browser client
 //                      (both are meant for clients; RLS protects the data)
 //   POST /api/check    { teamId, draft } with the user's JWT -> CLEAR/HOLD
+//   POST /api/try      { draft }, no sign-in -> CLEAR/HOLD against a fixed copy
+//                      of the demo team's sources (own public budget, no publish)
 //   POST /api/receipt  { teamId, draft } with the user's JWT -> invokes the
 //                      production cts-check Lambda, which re-checks the exact
 //                      text against that team (read under this user's RLS) and
@@ -33,6 +35,8 @@ import { createExtractor } from "../../app/src/extractorPort.ts";
 import { runCheck } from "../../app/src/verifyService.ts";
 import { buildScreen, unknownTeamScreen } from "../../app/src/screen.ts";
 import { CTS_REGION, NOVA_MODEL_ID } from "../../app/src/config.ts";
+import { createHash, randomBytes } from "node:crypto";
+import { publicCheck } from "./publicTry.ts";
 
 const MAX_BODY = 64 * 1024;
 const MAX_DRAFT = 4000;
@@ -145,6 +149,67 @@ async function onCheck(req: IncomingMessage, res: ServerResponse): Promise<void>
   send(res, 200, { screen, model: NOVA_MODEL_ID, ms: Date.now() - t0 });
 }
 
+// ---- public "Try it now" ---------------------------------------------------------
+// POST /api/try { draft } with no sign-in: a real check against a fixed copy of
+// the demo team "Cloud Club - Build Day 2027" (the five sources and three names
+// that scripts/demo-setup.mjs seeds and the recorded results use), built the
+// same way loadTeamData builds a team from Postgres. Amazon Nova 2 Lite marks
+// the visitor's draft live on every check, and the deterministic verifier
+// decides, exactly as for a signed-in check. The five sources' markings are
+// cached per server instance for an hour, so a public check makes one Nova
+// call. No receipt and no publish: those stay behind sign-in.
+//
+// Budget: take_public_quota (migration 20261225090000), 20 checks per visitor
+// per UTC day and 1,500 a month, separate from the signed-in quota and its
+// 3,000-call Nova cap, so visitors can never spend a judge's checks. The
+// visitor key is the SHA-256 of the client IP and a salt that never leaves the
+// server (CTS_VISITOR_SALT, else random per instance). No IP and no draft text
+// is logged or stored.
+const PUBLIC_MAX_DRAFT = 400;
+const VISITOR_SALT = process.env.CTS_VISITOR_SALT || randomBytes(32).toString("hex");
+const PUBLIC_MESSAGE: Record<string, string> = {
+  visitor_daily_limit: "You have used today's 20 free checks (UTC day). Come back tomorrow, or sign in.",
+  public_monthly_cap: "The public demo has used this month's 1,500 checks. The recorded results on this page show the same flow, and judges can sign in.",
+  error: "The usage check failed, so no check was run. Try again.",
+};
+
+function visitorKey(req: IncomingMessage): string {
+  // left-most X-Forwarded-For entry (the viewer as the CDN received it), else the socket
+  const fwd = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim();
+  const ip = fwd || req.socket.remoteAddress || "unknown";
+  return createHash("sha256").update(`${VISITOR_SALT}|${ip}`).digest("hex");
+}
+
+async function takePublicQuota(who: string): Promise<string> {
+  const env = backendEnv();
+  if (!env) return "error";
+  const r = await fetch(`${env.url.replace(/\/$/, "")}/rest/rpc/take_public_quota`, {
+    method: "POST",
+    headers: { apikey: env.key, "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ who }),
+  });
+  if (!r.ok) return "error";
+  const v = await r.json().catch(() => null);
+  return v === "ok" || v === "visitor_daily_limit" || v === "public_monthly_cap" ? v : "error";
+}
+
+async function onTry(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = await readJson(req);
+  const draft = body?.draft;
+  if (typeof draft !== "string" || draft.trim().length === 0 || draft.length > PUBLIC_MAX_DRAFT) {
+    return send(res, 400, { error: `draft must be 1 to ${PUBLIC_MAX_DRAFT} characters` });
+  }
+  const t0 = Date.now();
+  const quota = await takePublicQuota(visitorKey(req));
+  if (quota !== "ok") {
+    console.log(JSON.stringify({ at: "try", refused: quota }));
+    return send(res, quota === "error" ? 503 : 429, { error: PUBLIC_MESSAGE[quota] ?? PUBLIC_MESSAGE.error, quota });
+  }
+  const { screen, cachedSources } = await publicCheck(draft);
+  console.log(JSON.stringify({ at: "try", verdict: screen.verdict, cachedSources, ms: Date.now() - t0 }));
+  send(res, 200, { screen, model: NOVA_MODEL_ID, ms: Date.now() - t0 });
+}
+
 async function onReceipt(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const jwt = bearer(req);
   if (!jwt) return send(res, 401, { error: "sign in first" });
@@ -192,6 +257,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && path === "/api/health") return send(res, 200, { ok: true });
     if (req.method === "POST" && path === "/api/check") return await onCheck(req, res);
+    if (req.method === "POST" && path === "/api/try") return await onTry(req, res);
     if (req.method === "POST" && path === "/api/receipt") return await onReceipt(req, res);
     if (req.method === "POST" && path === "/api/publish") return await onPublish(req, res);
     send(res, 404, { error: "not found" });

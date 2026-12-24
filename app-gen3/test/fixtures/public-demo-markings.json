@@ -1,0 +1,221 @@
+{
+ "recordedAt": "2026-12-24T19:01:03.148Z",
+ "model": "global.amazon.nova-2-lite-v1:0",
+ "note": "Live Amazon Nova 2 Lite markings of the public demo team's five sources and two drafts, recorded for the offline publicTry test. The verifier re-derives every cue from these hints.",
+ "markings": {
+  "The meetup is on 23 January 2027.": {
+   "clauses": [
+    {
+     "clauseId": "c1",
+     "sentenceId": "s1",
+     "text": "The meetup is on 23 January 2027",
+     "frame": "F4",
+     "spans": {
+      "subject": {
+       "start": 0,
+       "end": 10,
+       "surface": "The meetup"
+      },
+      "relationVerb": {
+       "start": 11,
+       "end": 16,
+       "surface": "is on"
+      },
+      "date": {
+       "start": 17,
+       "end": 32,
+       "surface": "23 January 2027"
+      }
+     },
+     "start": 0,
+     "end": 32
+    }
+   ]
+  },
+  "Registration closes on 16 January 2027.": {
+   "clauses": [
+    {
+     "clauseId": "c1",
+     "sentenceId": "s1",
+     "text": "Registration closes on 16 January 2027",
+     "frame": "F4",
+     "spans": {
+      "subject": {
+       "start": 0,
+       "end": 12,
+       "surface": "Registration"
+      },
+      "relationVerb": {
+       "start": 13,
+       "end": 19,
+       "surface": "closes"
+      },
+      "date": {
+       "start": 23,
+       "end": 38,
+       "surface": "16 January 2027"
+      }
+     },
+     "start": 0,
+     "end": 38
+    }
+   ]
+  },
+  "Hall B has 80 seats.": {
+   "clauses": [
+    {
+     "clauseId": "c1",
+     "sentenceId": "s1",
+     "text": "Hall B has 80 seats",
+     "frame": "F1",
+     "spans": {
+      "subject": {
+       "start": 0,
+       "end": 6,
+       "surface": "Hall B"
+      },
+      "relationVerb": {
+       "start": 7,
+       "end": 10,
+       "surface": "has"
+      },
+      "value": {
+       "start": 11,
+       "end": 19,
+       "surface": "80 seats"
+      }
+     },
+     "start": 0,
+     "end": 19
+    }
+   ]
+  },
+  "Entry is free for students.": {
+   "clauses": [
+    {
+     "clauseId": "c1",
+     "sentenceId": "s1",
+     "text": "Entry is free for students.",
+     "frame": "F9",
+     "spans": {
+      "subject": {
+       "start": 0,
+       "end": 5,
+       "surface": "Entry"
+      },
+      "status": {
+       "start": 9,
+       "end": 13,
+       "surface": "free"
+      },
+      "context": [
+       {
+        "start": 14,
+        "end": 26,
+        "surface": "for students"
+       }
+      ]
+     },
+     "start": 0,
+     "end": 27
+    }
+   ]
+  },
+  "The talks cover Kiro and Bedrock.": {
+   "clauses": [
+    {
+     "clauseId": "c1",
+     "sentenceId": "s1",
+     "text": "The talks cover Kiro and Bedrock",
+     "frame": "F10",
+     "spans": {
+      "subject": {
+       "start": 0,
+       "end": 9,
+       "surface": "The talks"
+      },
+      "relationVerb": {
+       "start": 10,
+       "end": 15,
+       "surface": "cover"
+      },
+      "topics": [
+       {
+        "start": 16,
+        "end": 20,
+        "surface": "Kiro"
+       },
+       {
+        "start": 25,
+        "end": 32,
+        "surface": "Bedrock"
+       }
+      ]
+     },
+     "start": 0,
+     "end": 32
+    }
+   ]
+  },
+  "Hall B has 120 seats.": {
+   "clauses": [
+    {
+     "clauseId": "c1",
+     "sentenceId": "s1",
+     "text": "Hall B has 120 seats",
+     "frame": "F1",
+     "spans": {
+      "subject": {
+       "start": 0,
+       "end": 6,
+       "surface": "Hall B"
+      },
+      "relationVerb": {
+       "start": 7,
+       "end": 10,
+       "surface": "has"
+      },
+      "value": {
+       "start": 11,
+       "end": 20,
+       "surface": "120 seats"
+      }
+     },
+     "start": 0,
+     "end": 20
+    }
+   ]
+  },
+  "Entry is free for everyone.": {
+   "clauses": [
+    {
+     "clauseId": "c1",
+     "sentenceId": "s1",
+     "text": "Entry is free for everyone.",
+     "frame": "F9",
+     "spans": {
+      "subject": {
+       "start": 0,
+       "end": 5,
+       "surface": "Entry"
+      },
+      "status": {
+       "start": 9,
+       "end": 13,
+       "surface": "free"
+      },
+      "context": [
+       {
+        "start": 14,
+        "end": 26,
+        "surface": "for everyone"
+       }
+      ]
+     },
+     "start": 0,
+     "end": 27
+    }
+   ]
+  }
+ }
+}

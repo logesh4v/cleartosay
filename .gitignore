@@ -1,2 +1,23 @@
 # Owner-only judge login (password). Never commit.
 submission/JUDGE-ACCESS.md
+
+# Local only: scratch, raw evidence dumps, owner notes, review drafts, media.
+# The demo video is published on YouTube and as a GitHub release asset.
+*.mp4
+*.mov
+scratch-deploystate-backup/
+d5-evidence*/
+app-gen3/scratch-signin.mjs
+canvas-err.txt
+canvas-req.json
+wm-err.txt
+ROUND17-WIP.patch
+ROUND17-QUESTION.md
+PROBE.md
+JUDGE-*.md
+GATEWAY-REVIEW*.md
+.DS_Store
+# superseded v1 video build (the submission video is v2, submission/video/v2/)
+submission/video/scripts/
+submission/VIDEO-REPORT-1.md
+npm.log

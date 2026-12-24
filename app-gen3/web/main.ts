@@ -68,6 +68,70 @@ function wireLanding(): void {
   });
 }
 
+// ---- public "Try it now" (POST /api/try, no sign-in) -----------------------------
+// A live check against the demo team's five sources (server/publicTry.ts). The
+// verdict is the server's; the page only draws it.
+function wireTry(): void {
+  const box = $("try-box");
+  if (!box) return;
+  const draftEl = $<HTMLTextAreaElement>("try-draft")!;
+  const out = $("try-out")!;
+  const btn = $<HTMLButtonElement>("try-check")!;
+  const count = () => { $("try-count")!.textContent = `${draftEl.value.length} / 400`; };
+  const words = [...DATA.sources, ...DATA.names];
+  let busy = false;
+  draftEl.addEventListener("input", count);
+  box.querySelectorAll<HTMLButtonElement>("[data-try]").forEach((b) => b.addEventListener("click", () => {
+    draftEl.value = b.dataset.try ?? "";
+    count();
+    draftEl.focus();
+  }));
+  draftEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void run(); }
+  });
+  btn.addEventListener("click", () => void run());
+  count();
+  async function run(): Promise<void> {
+    const draft = draftEl.value;
+    if (!draft.trim()) {
+      out.innerHTML = `<div class="notice"><b>Nothing to check</b><p>Type a draft first, or tap an example.</p></div>`;
+      return;
+    }
+    if (busy) return;
+    busy = true;
+    btn.disabled = true;
+    btn.textContent = "Checking...";
+    const t0 = performance.now();
+    out.innerHTML = `<div class="progress"><span class="spinner" aria-hidden="true"></span><div><b>Checking against the demo team's five sources</b><span>Amazon Nova 2 Lite marks the parts of your draft, then the verifier compares every fact. <span class="elapsed" id="try-elapsed">0.0 s</span></span></div></div>`;
+    const timer = setInterval(() => {
+      const e = $("try-elapsed");
+      if (e) e.textContent = `${((performance.now() - t0) / 1000).toFixed(1)} s`;
+    }, 100);
+    try {
+      let r: Response;
+      try {
+        r = await fetch("/api/try", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ draft }) });
+      } catch {
+        throw new Error("Can't reach the server. Check your connection and try again.");
+      }
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        const limit = r.status === 429;
+        out.innerHTML = `<div class="notice ${limit ? "" : "bad"}"><b>${limit ? "Limit reached" : "Could not check the draft"}</b><p>${esc(typeof j.error === "string" ? j.error : `The server answered HTTP ${r.status}.`)}</p></div>`;
+        return;
+      }
+      const ms = Math.round(performance.now() - t0);
+      out.innerHTML = `${renderResult(j.screen as ScreenModel, { ms, vocab: words })}<p class="fine">Live check by Amazon Nova 2 Lite (<code>${esc(String(j.model ?? ""))}</code>) and the verifier. Sign in to check against your own team's sources and to publish.</p>`;
+    } catch (e) {
+      out.innerHTML = `<div class="notice bad"><b>Could not check the draft</b><p>${esc(e instanceof Error ? e.message : String(e))}</p></div>`;
+    } finally {
+      clearInterval(timer);
+      busy = false;
+      btn.disabled = false;
+      btn.textContent = "Check draft";
+    }
+  }
+}
 // ---- sign in ---------------------------------------------------------------------
 
 function openSignIn(msg = ""): void {
@@ -343,6 +407,7 @@ function wireTeamPanel(): void {
 
 async function start(): Promise<void> {
   wireLanding();
+  wireTry();
   wireSignIn();
   setSignedOutHandler((msg) => showLanding(msg));
   if (await currentUser()) await enterApp();
