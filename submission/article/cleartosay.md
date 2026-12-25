@@ -4,7 +4,7 @@
 
 - Live app, no sign-in needed to try it: https://preview-h2hs--cleartosay.amplify.app
 - Code (Apache-2.0): https://github.com/logesh4v/cleartosay
-- Demo video (2:46): YOUTUBE_LINK_HERE (the same file is on the repo's release page: https://github.com/logesh4v/cleartosay/releases/tag/demo-video-v2)
+- Demo video (2:46): https://youtu.be/zWfnptTqxtk (the same file is on the repo's release page: https://github.com/logesh4v/cleartosay/releases/tag/demo-video-v2)
 
 ## TL;DR
 

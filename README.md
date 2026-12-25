@@ -1,4 +1,5 @@
-<p align="center"><img src="submission/youtube/thumbnail.jpg" alt="ClearToSay: on 64 tricky drafts that each double or drop one word, Amazon Nova 2 Lite alone called 60 clear; with the code check, 0." width="100%"></p>
+<p align="center"><a href="https://youtu.be/zWfnptTqxtk"><img src="submission/youtube/thumbnail.jpg" alt="ClearToSay: on 64 tricky drafts that each double or drop one word, Amazon Nova 2 Lite alone called 60 clear; with the code check, 0." width="100%"></a></p>
+<p align="center"><b><a href="https://youtu.be/zWfnptTqxtk">&#9654; Watch the 2:46 demo on YouTube</a></b> &middot; <a href="https://preview-h2hs--cleartosay.amplify.app">Try the live app</a></p>
 
 # ClearToSay
 
@@ -20,7 +21,7 @@ Built by S Logesh for the **AWS Amplify Your Ideas Competition**. Category: **#c
 | Does it work? | On 64 attack drafts that double or drop one word: Nova alone called **60** clear, Nova + the code check **0** (`docs/` and `compare/RESULT-64.md`). The price: it held 17 of 48 correct posts |
 | How was it tested? | 39 rounds of hostile attack testing; 5,894 verifier tests, 141 gateway, 15 app, 9 try-box; 24 end-to-end browser checks on the live URL (`app-gen3/proof/fr4-e2e.log`) |
 | What does it cost? | About $0.003 per check at the measured Nova price; $0.19 for all 384 Nova calls from 1 to 16 December. The app stops calling Nova after 3,000 calls a month (`app-gen3/proof/COST-1.md`) |
-| Demo video | 2:46, narrated, recorded from the live app. Download: [release `demo-video-v2`](https://github.com/logesh4v/cleartosay/releases/tag/demo-video-v2) (mp4, captions, thumbnail). Upload title, settings and description: [`submission/youtube/YOUTUBE.md`](submission/youtube/YOUTUBE.md) |
+| Demo video | **Watch on YouTube: https://youtu.be/zWfnptTqxtk** (2:46, narrated, recorded from the live app). Download: [release `demo-video-v2`](https://github.com/logesh4v/cleartosay/releases/tag/demo-video-v2) (mp4, captions, thumbnail). Upload title, settings and description: [`submission/youtube/YOUTUBE.md`](submission/youtube/YOUTUBE.md) |
 | Article | [`submission/article/cleartosay-publish.md`](submission/article/cleartosay-publish.md), 2,500 words, for AWS Builder Center; every claim's source in [`submission/article/brief.md`](submission/article/brief.md) |
 
 ## For reviewers: where each requirement is
@@ -30,7 +31,7 @@ Built by S Logesh for the **AWS Amplify Your Ideas Competition**. Category: **#c
 | AWS Agent Toolkit with the Amplify skill, installed and used | [`app-gen3/proof/AGENT-TOOLKIT/`](app-gen3/proof/AGENT-TOOLKIT/README.md): the CLI's own listing, and the skill files read during the Gen 3 build | `aws agent-toolkit list-installed-skills` |
 | App on AWS Amplify, free tier, live at a public URL | `app-gen3/` (Amplify Gen 3, Sydney): hosting, managed sign-in, managed Postgres with row level security | open the live URL; the page needs no sign-in |
 | Public repo with the code and a README | this repo, Apache-2.0 | `git clone`, then "Run it locally" below |
-| Demo video under 3 minutes | [release `demo-video-v2`](https://github.com/logesh4v/cleartosay/releases/tag/demo-video-v2), upload text in `submission/youtube/YOUTUBE.md` and `submission/VIDEO-DESCRIPTION.md` | 2:46, mentions the competition, `#AWSAmplifyCompetition` first in the description |
+| Demo video under 3 minutes | [YouTube](https://youtu.be/zWfnptTqxtk), [release `demo-video-v2`](https://github.com/logesh4v/cleartosay/releases/tag/demo-video-v2), upload text in `submission/youtube/YOUTUBE.md` and `submission/VIDEO-DESCRIPTION.md` | 2:46, mentions the competition, `#AWSAmplifyCompetition` first in the description |
 | Article of 500+ words | `submission/article/cleartosay-publish.md` | overview, aha moment, tip, lessons, cost, category, links |
 | One category tag | `#commercial-potential` | |
 | Original work | first commit 9 Dec 2026, after the 7 Dec launch; `git log` | over 200 commits |

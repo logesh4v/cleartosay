@@ -1,5 +1,7 @@
 # YouTube upload: ClearToSay demo (2:46)
 
+Uploaded: https://youtu.be/zWfnptTqxtk
+
 Video file: `CLEARTOSAY-DEMO.mp4`, from the release https://github.com/logesh4v/cleartosay/releases/tag/demo-video-v2 (81,371,135 bytes, sha256 starts `f4560d8e`). It is not committed to the repo.
 
 ## Title (85 characters)

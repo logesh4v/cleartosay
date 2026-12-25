@@ -1,4 +1,4 @@
-PASS word budget 2400 (genre builder: 1800-2500)
+PASS word budget 2401 (genre builder: 1800-2500)
 PASS banned vocabulary
 PASS says 'the AWS Cloud'
 PASS acronym expanded: JWT
