@@ -8,7 +8,7 @@
 
 ## TL;DR
 
-ClearToSay checks every fact in a draft post against the sources a team approved, before anyone posts it. It answers CLEAR with the source line behind each fact, or HOLD with the exact part that does not match. It runs on AWS Amplify Gen 3 in Sydney, with Amazon Nova 2 Lite on Amazon Bedrock and Amazon Bedrock AgentCore Gateway [code: app-gen3/amplify.jsonc; gateway/src/novaExtractor.ts:24; gateway/gateway/policy.cedar]. The property that matters: the model only marks the words, and plain code makes the call, so a wrong guess from the model can cause a HOLD but not a CLEAR [code: gateway/src/novaExtractor.ts]. On 64 attack drafts that double or drop one word, Nova alone called 60 clear; Nova with the code check called none [code: compare/RESULT-64.md]. Anyone can try it at the link above without an account. Here's how I built it, and what broke on the way.
+ClearToSay checks every fact in a draft post against the sources a team approved, before anyone posts it. It answers CLEAR with the source line behind each fact, or HOLD with the exact part that does not match. It runs on AWS Amplify Gen 3 in Sydney, with Amazon Nova 2 Lite on Amazon Bedrock and Amazon Bedrock AgentCore Gateway [code: app-gen3/amplify.jsonc; gateway/src/novaExtractor.ts:24; gateway/gateway/policy.cedar]. The property that matters: the model only marks the words, and plain code makes the call, so a wrong guess from the model can cause a HOLD but not a CLEAR [code: gateway/src/novaExtractor.ts]. On 64 attack drafts that double or drop one word, Nova alone called 60 clear; Nova with the code check called none [code: compare/RESULT-64.md]. Anyone can try it at the link above without an account.
 
 ## The problem
 
@@ -120,6 +120,16 @@ Today the verifier suite has 5,894 tests with 0 failing; 102 known results are m
 
 Thousands of local tests passed while the live model was marking every date as a number. My tests fed the verifier hand-written markings, so they tested my checker against my own idea of Nova, not against Nova. The moment I ran live Nova on real drafts, Gap 1 appeared in minutes. The second surprise was the comparison. On 20 plain drafts, Nova alone made no false CLEAR either; the code check held 2 correct drafts where Nova alone held 1 [code: compare/RESULT-1.md]. The difference only shows on hard cases. On the 112-case red-team set, Nova alone cleared 60 of 64 attacks and the code check cleared none, and with live Nova markings the code check held 17 of 48 correct posts [code: compare/RESULT-64.md]. That is the real trade: it fails closed, so a HOLD means "look again", not "wrong".
 
+Was that just Nova? I ran the same 112 cases and prompt through Amazon Ergo 1.0, a reasoning model on Amazon Bedrock, as the only judge [code: compare/RESULT-64-ERGO.md]:
+
+| Judge | Attacks called CLEAR (of 64) | Correct posts held (of 48) |
+|---|---|---|
+| Amazon Nova 2 Lite alone | 60 | 0 |
+| Amazon Ergo 1.0 alone | 55 | 0 |
+| Nova 2 Lite + the code check | 0 | 17 |
+
+Ergo caught 5 more attacks than Nova, mostly doubled words such as "Hall Hall A", and held no correct post. Yet 54 attacks fooled both models. A different model moved the number a little; the code check took it to 0.
+
 ## Proof it's real
 
 The end-to-end browser test runs against the live URL as a judge would. The last run, against deployment `w05x2ynigk` on 25 December 2026, passed 24 of 24 checks [code: app-gen3/proof/fr4-e2e.log]. An excerpt:
@@ -143,7 +153,7 @@ The verifier went through 39 rounds of hostile attack testing; round 38, run on 
 
 ## Cost
 
-I read the real use from Amazon CloudWatch and the prices from the AWS Price List. From 1 to 16 December 2026 the whole project made 384 Nova 2 Lite calls, with 116,059 input and 59,275 output tokens. At the Sydney prices of $0.00032 per 1,000 input tokens and $0.00263 per 1,000 output tokens, that is about $0.19, or about $0.0005 per call [code: app-gen3/proof/COST-1.md]. A signed-in check with five sources is six calls, an estimated $0.003; a public check is one call, because the sources' markings are cached for an hour. The caps hold Nova at about $1.50 a month for signed-in checks and about $0.75 for public ones, at that average. Hosting, sign-in and the database run on the Amplify Basic plan [author]; on 25 December the backend had used 2.33 of its 100 free BCU-hours for the month [aws-doc: https://aws.amazon.com/amplify/pricing/, read 25 December 2026]. Lambda, DynamoDB and Gateway calls ran a few dozen per test run; I did not read them from the bill.
+I read the real use from Amazon CloudWatch and the prices from the AWS Price List. From 1 to 16 December 2026 the whole project made 384 Nova 2 Lite calls, with 116,059 input and 59,275 output tokens. At the Sydney prices of $0.00032 per 1,000 input tokens and $0.00263 per 1,000 output tokens, that is about $0.19, or about $0.0005 per call [code: app-gen3/proof/COST-1.md]. A signed-in check with five sources is six calls, an estimated $0.003; a public check is one call, because the sources' markings are cached for an hour. The caps hold Nova at about $1.50 a month for signed-in checks and about $0.75 for public ones, at that average. Hosting, sign-in and the database run on the Amplify Basic plan [author]; on 25 December the backend had used 2.33 of its 100 free BCU-hours for the month [aws-doc: https://aws.amazon.com/amplify/pricing/, read 25 December 2026]. I did not read Lambda, DynamoDB or Gateway costs from the bill.
 
 **Who would pay.** I have not sold it. The cost side is what I can state: at $0.003 a check, a team that checks 300 posts a month spends under $1 on Nova. The users are teams whose posts carry facts under their name and whose mistakes are public: community groups, clubs, event organisers and small communications teams. What it needs before anyone pays is in the next section.
 
@@ -151,7 +161,7 @@ I read the real use from Amazon CloudWatch and the prices from the AWS Price Lis
 
 - **Test against the live model in week one.** Hand-written markings tested my checker against my own idea of the model.
 - **Let the model read, and let code decide.** The split gave me a reason code for every HOLD and a receipt only code can mint.
-- **Measure against the model alone.** Without the comparison I could not say what the code check adds, and on easy drafts it adds less than I assumed.
+- **Measure against the model alone, and a second model.** Without the comparison I could not say what the code check adds; on easy drafts it adds less than I assumed, and Ergo did not close the gap.
 - **Fail closed, then pay for it honestly.** Holding 17 of 48 correct posts is the price, and I say so on the page.
 - **Bind the publish to the bytes.** A hash in the receipt makes "checked" and "published" the same text.
 

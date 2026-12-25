@@ -18,7 +18,7 @@ Built by S Logesh for the **AWS Amplify Your Ideas Competition**. Category: **#c
 | Live app | <https://preview-h2hs--cleartosay.amplify.app>. **Try it now, no sign-in**: type a draft and get a real CLEAR or HOLD in about two seconds |
 | What does Amazon Nova do? | Amazon Nova 2 Lite marks the parts of each clause (subject, verb, number, date, condition). It never gives the verdict |
 | What decides? | A deterministic verifier (`verifier/`, no network, no model) compares every marked fact with the approved sources, slot by slot |
-| Does it work? | On 64 attack drafts that double or drop one word: Nova alone called **60** clear, Nova + the code check **0** (`docs/` and `compare/RESULT-64.md`). The price: it held 17 of 48 correct posts |
+| Does it work? | On 64 attack drafts that double or drop one word: Nova alone called **60** clear, Amazon Ergo 1.0 alone **55**, Nova + the code check **0** (`compare/RESULT-64.md`, `compare/RESULT-64-ERGO.md`). The price: it held 17 of 48 correct posts |
 | How was it tested? | 39 rounds of hostile attack testing; 5,894 verifier tests, 141 gateway, 15 app, 9 try-box; 24 end-to-end browser checks on the live URL (`app-gen3/proof/fr4-e2e.log`) |
 | What does it cost? | About $0.003 per check at the measured Nova price; $0.19 for all 384 Nova calls from 1 to 16 December. The app stops calling Nova after 3,000 calls a month (`app-gen3/proof/COST-1.md`) |
 | Demo video | **Watch on YouTube: https://youtu.be/zWfnptTqxtk** (2:46, narrated, recorded from the live app). Download: [release `demo-video-v2`](https://github.com/logesh4v/cleartosay/releases/tag/demo-video-v2) (mp4, captions, thumbnail). Upload title, settings and description: [`submission/youtube/YOUTUBE.md`](submission/youtube/YOUTUBE.md) |
@@ -133,6 +133,7 @@ Deploying needs the owner's AWS account: `aws amplifygen3 deploy --prebuilt --en
 - Earlier live gateway and publish runs: `docs/gateway/GATEWAY-LIVE-1.md`, `docs/app/APP-PUBLISH-1.md`.
 - Nova alone vs Nova + code on 20 labelled drafts: `compare/RESULT-1.md`.
 - The same on the 112-case REDTEAM-38 set (64 attacks, 48 correct): `compare/RESULT-64.md` (run 2 after FIX-ROUND-3).
+- Amazon Ergo 1.0 as the only judge on the same 112 cases: `compare/RESULT-64-ERGO.md`.
 - Attack rounds on the verifier: `docs/redteam/REDTEAM-1.md` to `REDTEAM-39.md`.
 - AWS Agent Toolkit Amplify skill, installed and used: `app-gen3/proof/AGENT-TOOLKIT/README.md`.
 - Demo video (2:46), how it was built from the live app and its checks: `submission/VIDEO-REPORT-2.md`,

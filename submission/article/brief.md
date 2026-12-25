@@ -32,6 +32,7 @@ Live: https://preview-h2hs--cleartosay.amplify.app
 - Live e2e 24/24 against deployment w05x2ynigk, 25 Dec 2026: app-gen3/proof/fr4-e2e.log
 - Comparison, 20 plain drafts: compare/RESULT-1.md:17-20
 - Comparison, 112 red-team cases (64 attacks, 48 correct): compare/RESULT-64.md:23, :61-65
+- Comparison, Amazon Ergo 1.0 alone on the same 112 cases: 55 of 64 false CLEAR, 0 of 48 false HOLD, 25 Dec 2026, us-east-1, no temperature field: compare/RESULT-64-ERGO.md
 - Red-team round 38, fixed markings, 0 false CLEAR in 64, 0 false HOLD in 48: docs/redteam/REDTEAM-38.md:7, :22
 - Cost, 1-16 Dec 2026: 384 calls, 116,059 in, 59,275 out tokens, about $0.19: app-gen3/proof/COST-1.md
 - Fixes in the hard-part section: docs/rounds/FIX-ROUND-1.md, docs/rounds/FIX-ROUND-3.md:25, docs/redteam/REDTEAM-39.md, docs/verifier/VERIFIER-REPORT-40.md, docs/app/APP-DEPLOY-1.md
@@ -109,6 +110,7 @@ Answers come from the build sessions and the author's own statements during them
 | The fix: esbuild bundles the server into one file, the adapter packages a minimal folder with `--no-trace`, and I deploy with `--prebuilt... | `code` | docs/app/APP-DEPLOY-1.md |
 | Thousands of local tests passed while the live model was marking every date as a number. My tests fed the verifier hand-written markings,... | `code` | compare/RESULT-1.md |
 | Thousands of local tests passed while the live model was marking every date as a number. My tests fed the verifier hand-written markings,... | `code` | compare/RESULT-64.md |
+| Was that just Nova? I ran the same 112 cases and prompt through Amazon Ergo 1.0, a reasoning model on Amazon Bedrock, as the only judge : | `code` | compare/RESULT-64-ERGO.md |
 | The end-to-end browser test runs against the live URL as a judge would. The last run, against deployment `w05x2ynigk` on 25 December 2026... | `code` | app-gen3/proof/fr4-e2e.log |
 | The verifier went through 39 rounds of hostile attack testing; round 38, run on fixed test markings rather than live Nova, recorded 0 fal... | `code` | docs/redteam/REDTEAM-38.md |
 | I read the real use from Amazon CloudWatch and the prices from the AWS Price List. From 1 to 16 December 2026 the whole project made 384 ... | `code` | app-gen3/proof/COST-1.md |
