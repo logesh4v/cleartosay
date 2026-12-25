@@ -1,5 +1,5 @@
 <!-- Paste the text below the line as the YouTube (or Vimeo) description. The first line must stay
-#AWSAmplifyCompetition (competition rule). Replace [LINK: repo] and [LINK: article] once they exist. -->
+#AWSAmplifyCompetition (competition rule). Replace [LINK: article] once the Builder Center article is published. -->
 
 ---
 
@@ -8,9 +8,19 @@
 ClearToSay, built for the AWS Amplify Your Ideas Competition. It checks every fact in a team's post against the sources the team approved, before anyone posts it: CLEAR with the source line behind each fact, or HOLD with the exact part that does not match. Only a CLEAR post can be published, once, with the exact text that was checked.
 
 Live app: https://preview-h2hs--cleartosay.amplify.app
-Code: [LINK: repo]
+Code: https://github.com/logesh4v/cleartosay
 Article: [LINK: article]
 
+Chapters
+0:00 Friday night: 120 seats or 80?
+0:18 What ClearToSay does
+0:35 The live app: Check finds the wrong number
+0:59 Fix it, check again: CLEAR
+1:10 Publish once through AgentCore Gateway
+1:29 Publish again, or change 80 to 800: refused
+1:45 The key idea: Nova marks, code decides
+2:04 64 tricky drafts: 60 vs 0, and the trade-off
+2:21 Built on AWS Amplify Gen 3, try it
 What you see: a synthetic scenario (Meena, the club and its 4,000 members are made up) and the live app on AWS Amplify Gen 3, recorded in real time with a synthetic test team. The account email is blurred. Nothing in the app footage is sped up.
 
 Built with AWS Amplify Gen 3 (hosting, managed sign-in, Postgres with row level security, Sydney), Amazon Nova 2 Lite on Amazon Bedrock, AWS Lambda, Amazon DynamoDB and Amazon Bedrock AgentCore Gateway with a Cedar policy. Narration: Amazon Polly (Arjun, generative voice).

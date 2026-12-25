@@ -1,0 +1,19 @@
+PASS word budget 2400 (genre builder: 1800-2500)
+PASS banned vocabulary
+PASS says 'the AWS Cloud'
+PASS acronym expanded: JWT
+PASS [VERIFY] left: 0
+PASS figures captioned 1/1
+PASS post leak: account id
+PASS post leak: real ARN
+PASS post leak: CIDR
+PASS post leak: AWS hostname
+PASS post leak: credential
+PASS svg leak: account id
+PASS svg leak: real ARN
+PASS svg leak: CIDR
+PASS svg leak: AWS hostname
+PASS svg leak: credential
+PASS svg icons flat
+
+RESULT: PASS
