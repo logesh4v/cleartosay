@@ -65,3 +65,5 @@ The code check still cleared no attack. Three fewer correct posts were held than
 Reasons for the 17: `role span` 6, `sentence shape not supported` 4, `auxiliary outside verb group` 3,
 `unparsed words: in` 2, one `invalid date`, one `subject-verb agreement`. This is the run the
 demo video and the live page quote.
+
+**Follow-up (25 Dec 2026):** Amazon Ergo 1.0 as the only judge on the same 112 cases called 55 of 64 attacks CLEAR and held 0 of 48 correct posts. See `RESULT-64-ERGO.md`.

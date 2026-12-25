@@ -25,7 +25,7 @@ What you see: a synthetic scenario (Meena, the club and its 4,000 members are ma
 
 Built with AWS Amplify Gen 3 (hosting, managed sign-in, Postgres with row level security, Sydney), Amazon Nova 2 Lite on Amazon Bedrock, AWS Lambda, Amazon DynamoDB and Amazon Bedrock AgentCore Gateway with a Cedar policy. Narration: Amazon Polly (Arjun, generative voice).
 
-Test numbers: on 64 attack drafts that double or drop one word, Amazon Nova 2 Lite alone said CLEAR to 60, and Nova with the code check to 0. With live Nova markings the code check held 17 of 48 correct posts (one pass, 23 Dec 2026; compare/RESULT-64.md in the repository).
+Test numbers: on 64 attack drafts that double or drop one word, Amazon Nova 2 Lite alone said CLEAR to 60, and Nova with the code check to 0. With live Nova markings the code check held 17 of 48 correct posts (one pass, 23 Dec 2026; compare/RESULT-64.md in the repository). A second model, Amazon Ergo 1.0, as the only judge on the same cases said CLEAR to 55 of 64 (25 Dec 2026; compare/RESULT-64-ERGO.md).
 
 Credits
 Music: "Dreamer" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons: By Attribution 4.0 License. http://creativecommons.org/licenses/by/4.0/
