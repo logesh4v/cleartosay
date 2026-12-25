@@ -1,0 +1,103 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1672px; height: 941px; overflow: hidden; }
+  body {
+    font-family: "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+    background:
+      radial-gradient(900px 600px at 78% 45%, rgba(124, 58, 237, .55), transparent 70%),
+      radial-gradient(700px 500px at 15% 90%, rgba(91, 33, 182, .35), transparent 70%),
+      linear-gradient(100deg, #0d0928 0%, #1b1150 45%, #4c1d95 100%);
+    color: #fff; position: relative;
+  }
+  .wave { position: absolute; left: 0; right: 0; bottom: 0; height: 260px; }
+  .left { position: absolute; left: 92px; top: 220px; width: 860px; }
+  h1 { font-weight: 700; font-size: 104px; line-height: 1.02; letter-spacing: -1px; white-space: nowrap; }
+  h1 .hold { color: #ff6a3d; text-shadow: 0 0 18px rgba(255,106,61,.75), 0 0 46px rgba(255,106,61,.45); }
+  .sub { margin-top: 30px; font-size: 36px; font-weight: 600; color: #d9ccff; }
+  .small { margin-top: 12px; font-size: 27px; font-weight: 500; color: #a99ccc; }
+  .pills { margin-top: 40px; display: flex; gap: 18px; }
+  .pill { white-space: nowrap; font-size: 23px; font-weight: 600; padding: 12px 26px; border-radius: 40px;
+    border: 2.5px solid #c084fc; box-shadow: 0 0 14px rgba(192,132,252,.55), inset 0 0 10px rgba(192,132,252,.25);
+    background: rgba(20, 10, 50, .45); }
+  .card { position: absolute; border-radius: 26px; background: rgba(28, 18, 70, .78);
+    border: 2.5px solid; padding: 26px 30px; }
+  .draft { left: 960px; top: 300px; width: 460px; border-color: #ff7a45;
+    box-shadow: 0 0 26px rgba(255,122,69,.55), inset 0 0 18px rgba(255,122,69,.18); }
+  .source { left: 1170px; top: 92px; width: 420px; border-color: #34d399;
+    box-shadow: 0 0 22px rgba(52,211,153,.5), inset 0 0 14px rgba(52,211,153,.15); }
+  .label { font-size: 20px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #b9a8e8; }
+  .line { margin-top: 10px; font-size: 40px; font-weight: 700; white-space: nowrap; }
+  .bad { color: #ff7a45; border: 3px solid #ff7a45; border-radius: 40px; padding: 0 10px;
+    box-shadow: 0 0 14px rgba(255,122,69,.7); }
+  .good { color: #34d399; text-shadow: 0 0 12px rgba(52,211,153,.6); }
+  .stub { margin-top: 16px; height: 12px; border-radius: 6px; background: rgba(185,168,232,.25); }
+  .badge { position: absolute; font-size: 28px; font-weight: 700; letter-spacing: 2px;
+    padding: 10px 24px; border-radius: 18px; border: 3px solid; }
+  .b-hold { left: 1300px; top: 770px; color: #fff; background: #ff5a2c; border-color: #ffb199;
+    box-shadow: 0 0 30px rgba(255,90,44,.85); }
+  .b-clear { left: 1462px; top: 770px; color: rgba(52,211,153,.55); border-color: rgba(52,211,153,.35);
+    background: rgba(20,40,40,.35); }
+  svg.overlay { position: absolute; left: 0; top: 0; }
+</style></head>
+<body>
+<svg class="wave" viewBox="0 0 1672 260" preserveAspectRatio="none">
+  <defs><linearGradient id="w" x1="0" x2="1"><stop offset="0" stop-color="#7c3aed" stop-opacity=".0"/><stop offset=".5" stop-color="#a855f7" stop-opacity=".45"/><stop offset="1" stop-color="#ec4899" stop-opacity=".35"/></linearGradient></defs>
+  <path d="M0,170 C300,90 600,240 900,170 C1200,100 1450,150 1672,90 L1672,260 L0,260 Z" fill="url(#w)"/>
+  <path d="M0,200 C320,140 640,250 960,200 C1260,150 1480,190 1672,140" fill="none" stroke="#c084fc" stroke-opacity=".6" stroke-width="2"/>
+</svg>
+
+<svg class="overlay" width="1672" height="941" viewBox="0 0 1672 941">
+  <defs>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#93c5fd" stop-opacity=".35"/><stop offset="1" stop-color="#7c3aed" stop-opacity=".15"/></linearGradient>
+  </defs>
+  <!-- dotted link draft -> source -->
+  <path d="M1330,300 C1330,262 1350,250 1380,240" fill="none" stroke="#a7f3d0" stroke-width="3" stroke-dasharray="4 10" stroke-linecap="round" filter="url(#glow)"/>
+  <!-- shield gate -->
+  <path d="M1530,520 L1615,550 L1615,615 C1615,660 1575,690 1530,712 C1485,690 1445,660 1445,615 L1445,550 Z"
+        fill="url(#shield)" stroke="#a5b4fc" stroke-width="3" filter="url(#glow)"/>
+  <rect x="1513" y="600" width="34" height="27" rx="6" fill="#e0e7ff"/>
+  <path d="M1519,600 v-9 a11,11 0 0 1 22,0 v9" fill="none" stroke="#e0e7ff" stroke-width="5"/>
+  <!-- orange path from draft into gate -->
+  <path d="M1250,492 C1270,585 1360,600 1440,612" fill="none" stroke="#ff9a3c" stroke-width="6" stroke-linecap="round" filter="url(#glow)"/>
+  <path d="M1424,597 L1444,612 L1423,626" fill="none" stroke="#ff9a3c" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- icon tiles -->
+  <g filter="url(#glow)">
+    <rect x="1010" y="120" width="96" height="96" rx="22" fill="rgba(40,24,90,.8)" stroke="#c084fc" stroke-width="3"/>
+    <rect x="1038" y="140" width="40" height="54" rx="5" fill="none" stroke="#e9d5ff" stroke-width="4"/>
+    <path d="M1046,170 l9,9 l17,-20" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="1590" y="300" width="80" height="80" rx="20" fill="rgba(40,24,90,.8)" stroke="#f0abfc" stroke-width="3" transform="translate(-30,0)"/>
+    <ellipse cx="1600" cy="350" rx="20" ry="7" fill="#fbbf24"/><ellipse cx="1600" cy="340" rx="20" ry="7" fill="#fcd34d"/><ellipse cx="1600" cy="330" rx="20" ry="7" fill="#fde68a"/>
+  </g>
+  <path d="M1106,168 C1135,168 1145,160 1170,160" fill="none" stroke="#c084fc" stroke-width="2.5" stroke-opacity=".8"/>
+  <!-- ghost with magnifier -->
+  <g transform="translate(1010,585)">
+    <ellipse cx="120" cy="300" rx="120" ry="16" fill="#000" opacity=".25"/>
+    <path d="M30,140 C30,40 210,40 210,140 L210,265 C195,285 180,265 165,282 C150,298 135,268 120,284 C105,300 90,270 75,286 C60,300 45,272 30,286 Z"
+          fill="#f3eefe" stroke="#ddd0ff" stroke-width="3" filter="url(#glow)"/>
+    <ellipse cx="92" cy="150" rx="13" ry="20" fill="#120a2c"/>
+    <ellipse cx="148" cy="150" rx="13" ry="20" fill="#120a2c"/>
+    <circle cx="96" cy="142" r="4" fill="#fff"/><circle cx="152" cy="142" r="4" fill="#fff"/>
+    <path d="M104,190 Q120,206 136,190" fill="none" stroke="#120a2c" stroke-width="5" stroke-linecap="round"/>
+    <ellipse cx="70" cy="185" rx="9" ry="6" fill="#fbcfe8" opacity=".8"/><ellipse cx="170" cy="185" rx="9" ry="6" fill="#fbcfe8" opacity=".8"/>
+    <!-- arm + magnifier -->
+    <ellipse cx="214" cy="190" rx="16" ry="12" fill="#f3eefe" stroke="#ddd0ff" stroke-width="3"/>
+    <line x1="220" y1="180" x2="244" y2="128" stroke="#a78bfa" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="258" cy="92" r="38" fill="rgba(255,255,255,.12)" stroke="#e9d5ff" stroke-width="8" filter="url(#glow)"/>
+  </g>
+</svg>
+
+<div class="left">
+  <h1>Wrong Number?<br><span class="hold">HOLD.</span></h1>
+  <div class="sub">ClearToSay checks every fact before you post</div>
+  <div class="small">Built on AWS Amplify Gen 3</div>
+  <div class="pills"><span class="pill">AWS Amplify Gen 3</span><span class="pill">Amazon Nova</span><span class="pill">AgentCore Gateway</span></div>
+</div>
+
+<div class="card source"><div class="label">Approved source</div><div class="line">Hall B · <span class="good">80</span> seats ✓</div></div>
+<div class="card draft"><div class="label">Draft post</div><div class="line">Hall B · <span class="bad">120</span> seats ⚠</div><div class="stub" style="width:85%"></div><div class="stub" style="width:60%"></div></div>
+<div class="badge b-hold">HOLD</div>
+<div class="badge b-clear">CLEAR</div>
+</body></html>
